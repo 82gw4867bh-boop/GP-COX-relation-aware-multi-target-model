@@ -4,3 +4,6 @@ __pycache__/
 *.xlsx
 *.pkl
 *.pt
+.ipynb_checkpoints/
+outputs/
+*.log

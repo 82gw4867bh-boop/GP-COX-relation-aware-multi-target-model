@@ -1,9 +1,0 @@
-__pycache__/
-*.py[cod]
-.ipynb_checkpoints/
-outputs/
-data/*.xlsx
-*.xlsx
-*.pkl
-*.pt
-.venv/

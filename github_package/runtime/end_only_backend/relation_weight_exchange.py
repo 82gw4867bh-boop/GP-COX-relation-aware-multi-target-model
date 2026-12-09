@@ -25,6 +25,7 @@ TIME_COLUMN = "time"
 EVENT_COLUMN = "event"
 FORBIDDEN_FILE_MARKERS = ("mimic", "external")
 PRIMITIVE_NAMES = {"add", "sub", "mul", "safe_div", "safe_log", "safe_sqrt", "clip"}
+ELIGIBLE_PREDICTORS = Path(__file__).resolve().parents[2] / "config" / "eligible_predictors.json"
 
 
 @dataclass
@@ -64,7 +65,6 @@ def load_config(path: Path) -> dict[str, Any]:
     cfg["_branch_root"] = str(root)
     cfg["_output_root"] = str(output_root)
     cfg["_knowledge_root"] = str((root / cfg["knowledge_root"]).resolve())
-    cfg["_eligible_predictor_manifest"] = str((root / "eligible_predictor_manifest.json").resolve())
     for endpoint in cfg["endpoints"]:
         endpoint["train_file_resolved"] = str((root / endpoint["train_file"]).resolve())
         endpoint["mimic_file_resolved"] = endpoint["train_file_resolved"].replace("_eicu.xlsx", "_mimic.xlsx")
@@ -163,24 +163,6 @@ def safe_float(value: Any, default: float = 0.0) -> float:
         return default
 
 
-def load_eligible_manifest(cfg: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    rows = read_json(Path(cfg["_eligible_predictor_manifest"]), [])
-    manifest: dict[str, dict[str, Any]] = {}
-    for row in rows:
-        if isinstance(row, dict) and row.get("variable_name"):
-            manifest[str(row["variable_name"])] = row
-    return manifest
-
-
-def allowed_manifest_variables(manifest: dict[str, dict[str, Any]]) -> set[str]:
-    required = ["available_eicu", "available_mimic", "early_icu_available", "harmonized", "leakage_free"]
-    return {
-        name
-        for name, row in manifest.items()
-        if all(bool(row.get(key, False)) for key in required)
-    }
-
-
 def load_knowledge(cfg: dict[str, Any]) -> dict[str, dict[str, Any]]:
     root = Path(cfg["_knowledge_root"])
     cache = read_json(root / "single_endpoint_knowledge_cache.json", {})
@@ -233,23 +215,10 @@ def phasec_candidate_type(record: dict[str, Any]) -> str:
     return "phaseC_main_effect"
 
 
-def candidate_input_scope(used: list[str], target_gp_vars: set[str], eligible: set[str], manifest: dict[str, dict[str, Any]]) -> tuple[str, str]:
-    missing = [x for x in used if x not in manifest]
+def candidate_input_scope(used: list[str], target_gp_vars: set[str], eligible: set[str], predictors: set[str]) -> tuple[str, str]:
+    missing = [x for x in used if x not in predictors]
     if missing:
-        return "rejected", "not_in_eligible_predictor_manifest:" + ",".join(missing)
-    failed = [
-        x
-        for x in used
-        if x not in eligible
-        or not bool(manifest[x].get("early_icu_available", False))
-        or not bool(manifest[x].get("harmonized", False))
-        or not bool(manifest[x].get("leakage_free", False))
-    ]
-    if failed:
-        return "rejected", "manifest_safety_gate_failed:" + ",".join(failed)
-    unavailable = [x for x in used if not bool(manifest[x].get("available_eicu", False)) or not bool(manifest[x].get("available_mimic", False))]
-    if unavailable:
-        return "rejected", "manifest_availability_gate_failed:" + ",".join(unavailable)
+        return "rejected", "not_in_eligible_predictors:" + ",".join(missing)
     missing = [x for x in used if x not in eligible]
     if missing:
         return "rejected", "unavailable_or_nonharmonized:" + ",".join(missing)
@@ -259,12 +228,11 @@ def candidate_input_scope(used: list[str], target_gp_vars: set[str], eligible: s
 
 
 def build_candidates(cfg: dict[str, Any], knowledge: dict[str, dict[str, Any]]) -> list[Candidate]:
-    manifest = load_eligible_manifest(cfg)
-    manifest_allowed = allowed_manifest_variables(manifest)
+    predictors = set(json.loads(ELIGIBLE_PREDICTORS.read_text(encoding="utf-8")))
     data_pools = {}
     for ep in cfg["endpoints"]:
         columns = set(map(str, pd.read_excel(ep["train_file_resolved"], nrows=0).columns))
-        data_pools[ep["name"]] = manifest_allowed & columns
+        data_pools[ep["name"]] = predictors & columns
     target_gp = {
         name: set(map(str, payload.get("gp_input_vars") or payload.get("phaseA_gp_input_vars") or []))
         for name, payload in knowledge.items()
@@ -297,7 +265,7 @@ def build_candidates(cfg: dict[str, Any], knowledge: dict[str, dict[str, Any]]) 
             for i, rec in enumerate(phasea_records(payload)):
                 expr = str(rec.get("expression", ""))
                 used = extract_variables(expr, data_pools[target] | source_pool)
-                scope, reason = candidate_input_scope(used, target_gp[target], data_pools[target], manifest)
+                scope, reason = candidate_input_scope(used, target_gp[target], data_pools[target], predictors)
                 if reason:
                     rejected.append({"source_endpoint": source, "target_endpoint": target, "candidate_type": "phaseA_gp", "expression_or_rule": expr, "reason": reason})
                     continue
@@ -337,7 +305,7 @@ def build_candidates(cfg: dict[str, Any], knowledge: dict[str, dict[str, Any]]) 
                 if not valid_rule:
                     rejected.append({"source_endpoint": source, "target_endpoint": target, "candidate_type": candidate_type, "expression_or_rule": expr, "reason": "invalid_phaseC_rule_structure"})
                     continue
-                scope, reason = candidate_input_scope(used, target_gp[target], data_pools[target], manifest)
+                scope, reason = candidate_input_scope(used, target_gp[target], data_pools[target], predictors)
                 if reason:
                     rejected.append({"source_endpoint": source, "target_endpoint": target, "candidate_type": candidate_type, "expression_or_rule": expr, "reason": reason})
                     continue

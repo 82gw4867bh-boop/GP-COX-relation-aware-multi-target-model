@@ -1,14 +1,11 @@
-"""Portable four-endpoint training, exchange, final-model and statistics entry point."""
+"""Train and evaluate four-endpoint GP-Cox models and exchange strategies."""
 from __future__ import annotations
 import argparse
-import csv
 import hashlib
-import importlib
 import json
 import os
 from pathlib import Path
 import shutil
-import statistics
 import subprocess
 import sys
 
@@ -140,7 +137,6 @@ def exchange(output, seed, strategy, policy_seed=2026080903, upstream=None, phas
     else:
         backend = output/'end_only/runtime'
         backend.mkdir(parents=True,exist_ok=True)
-        shutil.copyfile(ROOT/'config/eligible_predictor_manifest.json', backend/'eligible_predictor_manifest.json')
         cfg = json.loads((ROOT/'config/end_only_runtime.json').read_text())
         cfg.update(json.loads((ROOT/'config/end_only_defaults.json').read_text()))
         if phase_c_top_k is not None:
@@ -151,43 +147,11 @@ def exchange(output, seed, strategy, policy_seed=2026080903, upstream=None, phas
             ep['train_file'] = str(output/f"inputs/{ep['folder']}_eicu.xlsx")
         cfg['smoke']['random_seed'] = policy_seed
         path=backend/'config.json';write(path,cfg)
-        command(RUNTIME/'end_only_backend/exchange_policy_tree.py',['--config',path],env)
-
-def locked(data, output):
-    os.environ['COXGP_DATA_DIR'] = str(data)
-    import four_endpoint_safe_endonly_core_20260814 as core
-    models=core.load_all_models()
-    write(output/'locked_model_audit.json',core.audit_payload(models))
-    for ep,model in models.items():
-        write(output/f'locked_models/{ep}.json',{'endpoint':ep,'external_cindex':model.external_cindex,
-              'phaseA_coefficients':model.phasea_coefficients,'final_coefficients':model.final_coefficients,
-              'expressions':model.gp_expressions})
-
-def statistics_report(output):
-    from scipy import stats
-    def read(name):
-        with (ROOT/'reproducibility'/name).open(encoding='utf-8-sig',newline='') as stream:
-            return list(csv.DictReader(stream))
-    g=read('selected_10seed_G_2G_results.csv');m=read('selected_10seed_multitarget_results.csv')
-    a=[float(r['external_macro_cindex']) for r in g if r['method']=='2G']
-    b=[float(r['external_macro_cindex']) for r in m if r['method']=='end_only']
-    benchmark=.6587537502979848
-    def interval(diff,se,df):
-        critical=stats.t.ppf(.975,df)
-        return [diff-critical*se,diff+critical*se]
-    va,vb=statistics.variance(a)/len(a),statistics.variance(b)/len(b)
-    difference=statistics.mean(b)-statistics.mean(a)
-    df=(va+vb)**2/(va**2/(len(a)-1)+vb**2/(len(b)-1))
-    write(output/'published_seed_statistics.json',{
-        'source':'published selected seed-level records; training is a separate command',
-        'two_g_vs_top12':{'difference':statistics.mean(a)-benchmark,'p':stats.ttest_1samp(a,benchmark).pvalue,
-                         'ci95':interval(statistics.mean(a)-benchmark,va**.5,len(a)-1)},
-        'end_only_vs_two_g':{'difference':difference,'p':stats.ttest_ind(b,a,equal_var=False).pvalue,
-                            'ci95':interval(difference,(va+vb)**.5,df)}})
+        command(RUNTIME/'end_only_backend/relation_weight_exchange.py',['--config',path],env)
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('stage',choices=['preflight','train','exchange','locked','statistics','baselines','all'])
+    parser.add_argument('stage',choices=['preflight','train','exchange','baselines','all'])
     parser.add_argument('--data-dir',type=Path,default=ROOT/'data')
     parser.add_argument('--output-dir',type=Path,default=ROOT/'outputs')
     parser.add_argument('--seed',type=int,default=20260523)
@@ -199,8 +163,6 @@ def main():
     parser.add_argument('--endpoint',choices=[ep['name'] for ep in ENDPOINTS])
     parser.add_argument('--smoke',action='store_true',help='Explicit reduced-budget training; use a separate output directory.')
     args=parser.parse_args();data=args.data_dir.resolve();out=args.output_dir.resolve();out.mkdir(parents=True,exist_ok=True)
-    if args.stage=='statistics':statistics_report(out);return
-    if args.stage=='locked':locked(data,out);return
     preflight(data,out)
     if args.stage=='preflight':return
     inputs=aliases(data,out)
@@ -219,6 +181,5 @@ def main():
         train(inputs,out,args.seed,'G');train(inputs,out,args.seed,'resume2G')
         for strategy in ['boundary','live_online','end_only']:
             exchange(out,args.seed,strategy,args.policy_seed,phase_c_top_k=args.phase_c_top_k)
-        locked(data,out);statistics_report(out)
 
 if __name__=='__main__':main()

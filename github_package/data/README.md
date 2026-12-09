@@ -13,6 +13,6 @@ Each table has one row per ICU stay, positive follow-up `time` in days, binary `
 
 ICU exit uses observed index-ICU exit as its event. Discharge outcomes follow the study's corrected endpoint definitions. Match predictor definitions, units and measurement windows to the manuscript and supplementary mapping. `Total.Ca` (mg/dL) and `Ionized.Ca` (mmol/L) are distinct fields and are not filled from one another.
 
-The SQL in `../data_extraction/` identifies eligible stays. It does not construct every predictor and endpoint workbook automatically. Credentialed users prepare the harmonised tables before invoking the modelling pipeline. Missing-value transformations are fitted by the code; changing predictor definitions cannot be handled by merely renaming columns.
+The [cohort SQL](../data_extraction/) identifies eligible stays. Credentialed users prepare the harmonised predictors and endpoint workbooks from MIMIC-IV v3.1 and eICU-CRD v2.0 before invoking the modelling pipeline. The modelling code fits missing-value transformations from the development data. Access to both controlled datasets is available through PhysioNet under their respective data-use requirements.
 
-Store generated inputs, predictions, checkpoints and fitted patient objects locally. Patient workbooks are excluded by the ignore rules.
+Store inputs, predictions, checkpoints and fitted patient objects locally.
