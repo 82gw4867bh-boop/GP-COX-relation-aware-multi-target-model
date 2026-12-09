@@ -18,7 +18,7 @@
 | Rule transfer and expression mapping | `runtime/phaseC_relation_transfer.py`, `runtime/relation_aware_mtgps.py` |
 | Single-endpoint wrapper | `runtime/single_endpoint_abc_pipeline.py` |
 | Knowledge export | `runtime/build_knowledge_hcoxfix_trial010_from_single_gp.py` |
-| End-only policy and recipient evaluation | `runtime/end_only_backend/` |
+| End-only relation ranking and recipient evaluation | `runtime/end_only_backend/` |
 | Published model structures | `config/locked_structures/` |
 | Final reconstruction | `runtime/four_endpoint_results_core_20260814.py`, `runtime/four_endpoint_safe_endonly_core_20260814.py` |
 | Shared protected primitives | `runtime/locked_trial31_safe_repair_20260802/` |

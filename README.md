@@ -9,4 +9,6 @@ The project combines staged symbolic feature construction with Boundary, Live-on
 - [Source map](github_package/CODE_MAP.md)
 - [Analytic data requirements](github_package/data/README.md)
 
+The End-only release uses fixed donor-to-recipient relation weights and requires Phase C rules to improve concordance in every recipient validation fold.
+
 The analytic pipeline uses harmonised eICU-CRD and MIMIC-IV endpoint tables. Cohort queries are included; controlled-access patient data are obtained separately.

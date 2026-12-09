@@ -3732,7 +3732,7 @@ class MultiTargetABCCompetitionRunner:
         return mat
 
     def profiles(self, profile_set: str, only_profile: str | None = None) -> list[dict[str, Any]]:
-        if profile_set == "optuna_search":
+        if profile_set == "fixed_exchange":
             base_profile = str(
                 self.profile_override_payload.get("base_profile")
                 or "profile_007_high_mutation"
@@ -3757,7 +3757,7 @@ class MultiTargetABCCompetitionRunner:
                     raise ValueError(f"Unknown PHASEC_K_PROFILE: {k_profile}")
                 params["PHASEC_K_VALUES"] = k_values
             profile_name = only_profile or (
-                f"optuna_{self.trial_id}" if self.trial_id else "optuna_trial"
+                f"fixed_{self.trial_id}" if self.trial_id else "fixed_exchange"
             )
             profiles = [{
                 "profile_id": int(base["profile_id"]),
@@ -4588,7 +4588,7 @@ class MultiTargetABCCompetitionRunner:
                 notebook_template=self.notebook_template,
             )
             replay_result = replay_runner.run(
-                profile_set="optuna_search",
+                profile_set="fixed_exchange",
                 only_profile=profiles[0]["profile_name"],
                 only_ablation=next(iter(ablations)),
                 skip_final_external=True,
@@ -5162,7 +5162,7 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Relation-aware multitarget GP-Cox ABC runner")
     p.add_argument(
         "--profile-set",
-        choices=["pilot", "full", "b_sensitive", "optuna_search"],
+        choices=["pilot", "full", "b_sensitive", "fixed_exchange"],
         default="pilot",
     )
     p.add_argument("--only-profile", default=None)

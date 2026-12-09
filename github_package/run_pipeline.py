@@ -125,7 +125,7 @@ def train(data, output, seed, budget, endpoint=None, smoke=False):
     if not endpoint:
         knowledge(branch/'endpoints',branch/'knowledge',phase_a,phase_c)
 
-def exchange(output, seed, strategy, policy_seed=2026080903, upstream=None):
+def exchange(output, seed, strategy, policy_seed=2026080903, upstream=None, phase_c_top_k=None):
     upstream = upstream or output
     env = environment(upstream,seed)
     if strategy in ['boundary','live_online']:
@@ -142,6 +142,9 @@ def exchange(output, seed, strategy, policy_seed=2026080903, upstream=None):
         backend.mkdir(parents=True,exist_ok=True)
         shutil.copyfile(ROOT/'config/eligible_predictor_manifest.json', backend/'eligible_predictor_manifest.json')
         cfg = json.loads((ROOT/'config/end_only_runtime.json').read_text())
+        cfg.update(json.loads((ROOT/'config/end_only_defaults.json').read_text()))
+        if phase_c_top_k is not None:
+            cfg['phaseC_top_k'] = phase_c_top_k
         cfg.update(branch_root=str(backend),knowledge_root=str(upstream/'resume2G/knowledge'),
                    output_root=str(output/'end_only/results'),run_output_root=str(output/'end_only/results'))
         for ep in cfg['endpoints']:
@@ -188,7 +191,8 @@ def main():
     parser.add_argument('--data-dir',type=Path,default=ROOT/'data')
     parser.add_argument('--output-dir',type=Path,default=ROOT/'outputs')
     parser.add_argument('--seed',type=int,default=20260523)
-    parser.add_argument('--policy-seed',type=int,default=2026080903)
+    parser.add_argument('--policy-seed',type=int,default=2026080903,help='End-only recipient CV seed.')
+    parser.add_argument('--phase-c-top-k',type=int,help='End-only Phase C rule quota per recipient; default 1. Use 0 to disable rule trials.')
     parser.add_argument('--upstream-dir',type=Path,help='Existing G and resumed-2G outputs for exchange-only runs.')
     parser.add_argument('--budget',choices=['G','2G','resume2G'],default='G')
     parser.add_argument('--strategy',choices=['boundary','live_online','end_only'],default='end_only')
@@ -207,11 +211,14 @@ def main():
             cfg['eicu_path']=str(data/f"{ep['input_stem']}_eicu.xlsx");cfg['mimic_path']=str(data/f"{ep['input_stem']}_mimic.xlsx")
         baseline.run(out/'baselines',None,False);return
     if args.stage=='train':train(inputs,out,args.seed,args.budget,args.endpoint,args.smoke)
-    elif args.stage=='exchange':exchange(out,args.seed,args.strategy,args.policy_seed,args.upstream_dir.resolve() if args.upstream_dir else None)
+    elif args.stage=='exchange':
+        upstream = args.upstream_dir.resolve() if args.upstream_dir else None
+        exchange(out,args.seed,args.strategy,args.policy_seed,upstream,args.phase_c_top_k)
     else:
         if args.smoke or args.endpoint:raise ValueError('Use train for a reduced or single-endpoint run.')
         train(inputs,out,args.seed,'G');train(inputs,out,args.seed,'resume2G')
-        for strategy in ['boundary','live_online','end_only']:exchange(out,args.seed,strategy,args.policy_seed)
+        for strategy in ['boundary','live_online','end_only']:
+            exchange(out,args.seed,strategy,args.policy_seed,phase_c_top_k=args.phase_c_top_k)
         locked(data,out);statistics_report(out)
 
 if __name__=='__main__':main()

@@ -319,7 +319,7 @@ def main() -> int:
 
     output = Path(args.output_root) if args.output_root else DEFAULT_OUTPUTS[args.mode]
     argv = [
-        "--profile-set", "optuna_search",
+        "--profile-set", "fixed_exchange",
         "--only-profile", common.PROFILE_NAME,
         "--only-ablation", "M3",
         "--output-root", str(output.resolve()),

@@ -5,6 +5,11 @@
     "size": 48
   },
   {
+    "path": "README.md",
+    "sha256": "9e3b786ddbf3c29c56ff1f302089a264512e720e6f332514d6747275a9e79cb1",
+    "size": 1102
+  },
+  {
     "path": "github_package/.gitignore",
     "sha256": "43a4de9a8a1175458cfe2787756c1680fc68f053dad61a4079773e42ac685f08",
     "size": 89
@@ -16,8 +21,23 @@
   },
   {
     "path": "github_package/CODE_MAP.md",
-    "sha256": "4282ed29f3e06b1ff2f1f62cc49e8b5681995b480ea57eb949dda36b86b6ab37",
-    "size": 2027
+    "sha256": "8782564f38faaffec8908d6083d8ed56336330985f009553a6804629068cb00b",
+    "size": 2037
+  },
+  {
+    "path": "github_package/DATA_AVAILABILITY.md",
+    "sha256": "ddbdb400f543c90eaa40957a03e1bd9ecfab029716ec580f36af4799f052a5b2",
+    "size": 490
+  },
+  {
+    "path": "github_package/PROJECT_CONSTRUCTION.md",
+    "sha256": "68224f229657558d2345a3f9308cec889b3fb27a5f1507e3c1ac2e550b951753",
+    "size": 2744
+  },
+  {
+    "path": "github_package/README.md",
+    "sha256": "58caf826a7536156179c30e1f37125b70d51c69b4f02c37cfda0a4fc507cd18b",
+    "size": 7472
   },
   {
     "path": "github_package/config/boundary_defaults.json",
@@ -31,13 +51,13 @@
   },
   {
     "path": "github_package/config/end_only_defaults.json",
-    "sha256": "b554fc458347e8de46ac28913ce129b4d8593d7787007f5b3172b5202ac406bd",
-    "size": 808
+    "sha256": "7f461fd809b03fd78df25a88868f394d566a26ca2471e4dd45fa4df09d239f56",
+    "size": 171
   },
   {
     "path": "github_package/config/end_only_runtime.json",
-    "sha256": "fcaf0e2c7b742f2b8b014315b16c857618ac1d3b84daf55b7451f7135996cea5",
-    "size": 2297
+    "sha256": "30a792ad5064da2971f343b2e76e995d386b0227469635f7545269abbf02d7d2",
+    "size": 1064
   },
   {
     "path": "github_package/config/four_endpoint_project.json",
@@ -90,11 +110,6 @@
     "size": 1788
   },
   {
-    "path": "github_package/DATA_AVAILABILITY.md",
-    "sha256": "ddbdb400f543c90eaa40957a03e1bd9ecfab029716ec580f36af4799f052a5b2",
-    "size": 490
-  },
-  {
     "path": "github_package/data_extraction/eicu_cervical_spinal_cord_injury_cohort.sql",
     "sha256": "3a09b65e6a462151b9c1af3c6c151b78f2b8bb35103f362690b96bcca3169dbe",
     "size": 1262
@@ -110,14 +125,9 @@
     "size": 1104
   },
   {
-    "path": "github_package/PROJECT_CONSTRUCTION.md",
-    "sha256": "f8634e8e6d670d01be00042640b609ad68335454488cfd5079bb47c1ba1f4112",
-    "size": 2454
-  },
-  {
-    "path": "github_package/README.md",
-    "sha256": "39def86d5f8787c3d211720bca936912932c312027b442f2eaff32a2a444f31c",
-    "size": 6189
+    "path": "github_package/reproducibility/end_only_formal_seed.json",
+    "sha256": "6c57e960b2b4e6e0305210eeca5e1b6901941a135a11e5334affccdecedd2b40",
+    "size": 1710
   },
   {
     "path": "github_package/reproducibility/selected_10seed_G_2G_results.csv",
@@ -126,8 +136,8 @@
   },
   {
     "path": "github_package/reproducibility/selected_10seed_multitarget_results.csv",
-    "sha256": "87ba7cefa24c7ff00c9fb4c11429113fcdab675ee946537c6047ce902501e49d",
-    "size": 9444
+    "sha256": "3fc129a6fb0224387456934261167fd627e10921e9607fee90d3db92a98cfae2",
+    "size": 9275
   },
   {
     "path": "github_package/requirements-baselines.txt",
@@ -136,13 +146,13 @@
   },
   {
     "path": "github_package/requirements.txt",
-    "sha256": "070a084d533956860614c369e67803d3136581ecf982278ceae38d96824414e4",
-    "size": 154
+    "sha256": "97481ec90a5ea7452be82286974457ddf63b9fd432efdbc7f937901c9704f83c",
+    "size": 140
   },
   {
     "path": "github_package/run_pipeline.py",
-    "sha256": "887a98ad3ad40eea55b2c579b25fa1d1bbdbb1b02f5885dbdb3603f5e316631c",
-    "size": 12447
+    "sha256": "bb9669dedcb725435f94f6195c6985a761bf085d1357e88f5eeed951eea6a8a9",
+    "size": 12916
   },
   {
     "path": "github_package/run_seeds.py",
@@ -176,8 +186,8 @@
   },
   {
     "path": "github_package/runtime/checkpoint_fair_multitarget_experiments/run_g_to_2g_exchange.py",
-    "sha256": "fffc34c1cfb9bf009896c0e7b36698228d3859aa3f69d836b35a6d3ec2d6ea17",
-    "size": 16031
+    "sha256": "027c76fc0638922bd5a83f62a488031da19cc792f7decbf7f26b1810e27d5902",
+    "size": 16032
   },
   {
     "path": "github_package/runtime/checkpoint_no_exchange_G_continuation/__init__.py",
@@ -196,8 +206,8 @@
   },
   {
     "path": "github_package/runtime/end_only_backend/exchange_policy_tree.py",
-    "sha256": "0312105e7d3c9b4bf568c60e0d8acdf9762e7764c25407ff65d6e87cb4d7074c",
-    "size": 59733
+    "sha256": "591b69815ea37eb819b00403bfe9a6b16d3c7b50900ff9d7c71189c8a58f6ee2",
+    "size": 44583
   },
   {
     "path": "github_package/runtime/end_only_backend/frozen_endpoint_evaluator.py",
@@ -211,8 +221,8 @@
   },
   {
     "path": "github_package/runtime/exchange_checkpoint.ipynb",
-    "sha256": "51074f6543a8b074ea17e499237d136bb2ff3d5108d518fb4ac03012f89486ef",
-    "size": 364406
+    "sha256": "81ac402eb733b5ffb0c1570e49571d7012ae568309e9dbdc0d16683577bba343",
+    "size": 364266
   },
   {
     "path": "github_package/runtime/execute_notebook.py",
@@ -241,8 +251,8 @@
   },
   {
     "path": "github_package/runtime/multitarget_abc_runner.py",
-    "sha256": "3064af39a8cdaf28faa160cfff2dc3a3792f0f6026aba59f00bc4bf029f256e4",
-    "size": 271147
+    "sha256": "43e6f7fece54714c875f3ec3b0c1d5b116590261edfd99d7fcedf0bfec2129f6",
+    "size": 271151
   },
   {
     "path": "github_package/runtime/phaseC_relation_transfer.py",
@@ -286,17 +296,12 @@
   },
   {
     "path": "github_package/runtime/single_target_checkpoint.ipynb",
-    "sha256": "9fb69487e8cd1f89a970bbea5a92317d2597e5852fbdfcc8d7753a5e124b9e41",
-    "size": 362977
+    "sha256": "eec9080f2b3b4f5af1d4c6968c89204e047f090eac9558692f4599f7122f9f93",
+    "size": 362844
   },
   {
     "path": "github_package/selfcheck.py",
-    "sha256": "43b33d0e1fdc23fb3aab15553b9a5239636964976f226e7921c8a61aacbcd29d",
-    "size": 3294
-  },
-  {
-    "path": "README.md",
-    "sha256": "af5812875d658252f0b2814cf03fc95e8448fa25894eea187da52e8cc0a893f8",
-    "size": 947
+    "sha256": "79ce30423e19e653831589c0fb0342f2c528abded590178f01591db171c37e8c",
+    "size": 4039
   }
 ]

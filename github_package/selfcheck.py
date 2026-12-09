@@ -44,9 +44,20 @@ def main():
                 if cell['cell_type']=='code':ast.parse(''.join(cell['source']))
         sys.path.insert(0,str(pipeline.RUNTIME/'end_only_backend'))
         from exchange_policy_tree import apply_current_acceptance
-        cfg={'acceptance':{'minimum_delta_cindex':-.02,'positive_folds_min':2,'worst_fold_drop_min':-.03}}
+        cfg={'positive_folds_min':2,'worst_fold_drop_min':-.03}
         assert apply_current_acceptance({'status':'ok','delta':-.005,'fold_deltas':[.01,.01,-.02,-.02]},cfg)['accepted']
         assert not apply_current_acceptance({'status':'ok','delta':-.04,'fold_deltas':[.01,.01,-.09,-.09]},cfg)['accepted']
+        for rule_type in ('phaseC_main_effect', 'phaseC_and_rule'):
+            rule = {'candidate_type':rule_type,'status':'ok','delta':-.005,'fold_deltas':[.01,.01,-.02,-.02]}
+            assert not apply_current_acceptance(rule,cfg)['accepted']
+            rule.update(delta=0.,fold_deltas=[.01,.01,-.01,-.01])
+            assert not apply_current_acceptance(rule,cfg)['accepted']
+            rule.update(delta=.005,fold_deltas=[.01,.01,.01,-.01])
+            assert not apply_current_acceptance(rule,cfg)['accepted']
+            rule.update(delta=.0075,fold_deltas=[.01,.01,.01,0.])
+            assert not apply_current_acceptance(rule,cfg)['accepted']
+            rule.update(delta=.01,fold_deltas=[.01,.01,.01,.01])
+            assert apply_current_acceptance(rule,cfg)['accepted']
     print('Runtime imports, four-target matrices, notebook binding, continuation builders and acceptance checks passed.')
 
 if __name__=='__main__':main()

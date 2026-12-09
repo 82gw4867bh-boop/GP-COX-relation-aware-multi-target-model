@@ -33,7 +33,7 @@ The analytic entry point expects the harmonised tables. Cohort SQL identifies el
 python run_pipeline.py all --data-dir data --output-dir outputs/primary
 ```
 
-This runs G, checkpoint-resumed 2G without exchange, Boundary, Live-online and End-only. It then reconstructs the published fixed final models and computes the comparisons from the supplied selected seed records. The default training seed is 20260523 and the End-only policy seed is 2026080903; use `--seed` and `--policy-seed` to set alternatives.
+This runs G, checkpoint-resumed 2G without exchange, Boundary, Live-online and End-only. It then reconstructs the published fixed final models and computes the comparisons from the supplied selected seed records. The default training seed is 20260523 and the End-only recipient CV seed is 2026080903. Use `--seed` and `--policy-seed` to set alternatives.
 
 The stages can also be run separately:
 
@@ -46,7 +46,7 @@ python run_pipeline.py exchange --strategy live_online --data-dir data --output-
 python run_pipeline.py exchange --strategy end_only --data-dir data --output-dir outputs/primary
 ```
 
-G uses 12 Phase-A and 20 Phase-C generations. Direct 2G uses 24 and 40 respectively. `resume2G` restores G checkpoints and continues Phase A by another 12 generations, with Phase C=40. Run G first in the same output tree before continuation and early-exchange stages. End-only requires the resumed-2G knowledge library. `--upstream-dir` permits an exchange-only run to use G/resume2G artifacts from another output tree.
+G uses 12 Phase-A and 20 Phase-C generations. Direct 2G uses 24 and 40 respectively. `resume2G` restores G checkpoints and continues Phase A by another 12 generations, with Phase C=40. Run G first in the same output tree before continuation and early-exchange stages. End-only requires the resumed-2G knowledge library. It ranks eligible donor structures by fixed relation weight and evaluates the shortlist in the recipient folds. The default `phaseC_top_k=1` evaluates up to one donor Phase C rule per recipient. Indicator and two-condition AND rules share that quota. A Phase C rule must strictly improve the C-index in every recipient cross-validation fold (four by default). Use `--phase-c-top-k 0` to replay the configuration without rule trials. The transfer audit is written to `transfer_results/relation_ranking.json`. `--upstream-dir` permits an exchange-only run to use G/resume2G artifacts from another output tree.
 
 Endpoint results, logs, patched notebooks, checkpoints and knowledge libraries are written to the output tree. Use separate output directories for different seeds, profiles or smoke budgets.
 
@@ -88,6 +88,12 @@ python run_pipeline.py baselines --data-dir data --output-dir outputs/primary
 ```
 
 These commands run the four-endpoint nonlinear baseline grids and evaluation modules. The primary `all` command covers the GP analysis; baseline grids and multi-seed schedules have separate commands.
+
+## End-only reference results
+
+For the selected ten seeds, the mean MIMIC-IV macro-average C-index is 0.709217. The comparison with the ten separately trained no-exchange 2G runs is +0.015408 (95% CI +0.008906 to +0.021911). The common frozen 2G starting point for the ten exchange runs has a macro-average of 0.710881. These comparisons quantify variation across runs on the same external cohort.
+
+The formal display seed 2026080903 reproduced the four accepted Phase A transfers and four endpoint C-indices. Its macro-average is 0.715041 before protected-operator refitting and 0.713419 for the fixed-structure refit. Three Phase C candidates were evaluated at this seed and none met the all-fold gate. [Formal seed audit](reproducibility/end_only_formal_seed.json)
 
 ## Source organization
 

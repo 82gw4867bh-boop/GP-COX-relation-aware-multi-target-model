@@ -5,18 +5,14 @@ import ast
 import hashlib
 import json
 import math
-import operator
-import random
 import re
 import shutil
-from copy import deepcopy
 from dataclasses import dataclass, asdict
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
-from deap import algorithms, base, creator, gp, tools
 from lifelines import CoxPHFitter
 from lifelines.utils import concordance_index
 from sklearn.model_selection import StratifiedKFold
@@ -29,11 +25,6 @@ TIME_COLUMN = "time"
 EVENT_COLUMN = "event"
 FORBIDDEN_FILE_MARKERS = ("mimic", "external")
 PRIMITIVE_NAMES = {"add", "sub", "mul", "safe_div", "safe_log", "safe_sqrt", "clip"}
-CANDIDATE_TYPE_SCORE = {
-    "phaseA_gp": 1.0,
-    "phaseC_and_rule": 0.9,
-    "phaseC_main_effect": 0.6,
-}
 
 
 @dataclass
@@ -44,15 +35,7 @@ class Candidate:
     candidate_type: str
     expression_or_rule: str
     used_variables: list[str]
-    source_quality: float
-    source_selection_frequency: float
-    target_signal: float
-    target_support: float
     relation_weight: float
-    novelty: float
-    nonredundancy: float
-    simplicity: float
-    input_scope_score: float
     input_scope: str
     raw: dict[str, Any]
 
@@ -68,30 +51,11 @@ def write_json(path: Path, data: Any) -> None:
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
 
 
-def clip01(x: float) -> float:
-    if not math.isfinite(float(x)):
-        return 0.0
-    return max(0.0, min(1.0, float(x)))
-
-
-def protected_division(a: float, b: float) -> float:
-    return 0.0 if abs(float(b)) < 1e-9 else clip01(float(a) / float(b))
-
-
-def sqrt_abs(x: float) -> float:
-    return clip01(math.sqrt(abs(float(x))))
-
-
-def log1p_abs(x: float) -> float:
-    return clip01(math.log1p(abs(float(x))))
-
-
-def average(a: float, b: float) -> float:
-    return clip01((float(a) + float(b)) / 2.0)
-
-
 def load_config(path: Path) -> dict[str, Any]:
     cfg = read_json(path, {})
+    for name in ("phaseA_top_k", "phaseC_top_k", "positive_folds_min", "max_total_accepted_transfers"):
+        if type(cfg[name]) is not int or cfg[name] < 0:
+            raise ValueError(f"{name} must be a nonnegative integer")
     root = Path(cfg.get("branch_root", path.resolve().parent)).resolve()
     output_root_value = cfg.get("run_output_root", cfg.get("output_root", "."))
     output_root = Path(output_root_value)
@@ -199,10 +163,6 @@ def safe_float(value: Any, default: float = 0.0) -> float:
         return default
 
 
-def normalize_quality(raw_value: float) -> float:
-    return clip01(math.log1p(abs(float(raw_value))) / 3.0)
-
-
 def load_eligible_manifest(cfg: dict[str, Any]) -> dict[str, dict[str, Any]]:
     rows = read_json(Path(cfg["_eligible_predictor_manifest"]), [])
     manifest: dict[str, dict[str, Any]] = {}
@@ -268,23 +228,15 @@ def phasec_records(payload: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def phasec_candidate_type(record: dict[str, Any]) -> str:
-    raw_type = str(record.get("type", "")).lower()
-    expr = str(record.get("expr") or record.get("name") or "")
-    used = [str(x) for x in (record.get("leaf_terms") or record.get("main_effects") or [])]
-    if raw_type == "and_rule" and expr.startswith("AND(") and len(used) >= 2:
+    if str(record.get("type", "")).lower() == "and_rule":
         return "phaseC_and_rule"
     return "phaseC_main_effect"
 
 
-def source_frequency(record: dict[str, Any]) -> float:
-    fold = str(record.get("fold", ""))
-    return 1.0 if fold == "final_full_train" else 0.5
-
-
-def candidate_input_scope(used: list[str], target_gp_vars: set[str], eligible: set[str], manifest: dict[str, dict[str, Any]]) -> tuple[str, float, str]:
+def candidate_input_scope(used: list[str], target_gp_vars: set[str], eligible: set[str], manifest: dict[str, dict[str, Any]]) -> tuple[str, str]:
     missing = [x for x in used if x not in manifest]
     if missing:
-        return "rejected", 0.0, "not_in_eligible_predictor_manifest:" + ",".join(missing)
+        return "rejected", "not_in_eligible_predictor_manifest:" + ",".join(missing)
     failed = [
         x
         for x in used
@@ -294,24 +246,16 @@ def candidate_input_scope(used: list[str], target_gp_vars: set[str], eligible: s
         or not bool(manifest[x].get("leakage_free", False))
     ]
     if failed:
-        return "rejected", 0.0, "manifest_safety_gate_failed:" + ",".join(failed)
+        return "rejected", "manifest_safety_gate_failed:" + ",".join(failed)
     unavailable = [x for x in used if not bool(manifest[x].get("available_eicu", False)) or not bool(manifest[x].get("available_mimic", False))]
     if unavailable:
-        return "rejected", 0.0, "manifest_availability_gate_failed:" + ",".join(unavailable)
+        return "rejected", "manifest_availability_gate_failed:" + ",".join(unavailable)
     missing = [x for x in used if x not in eligible]
     if missing:
-        return "rejected", 0.0, "unavailable_or_nonharmonized:" + ",".join(missing)
+        return "rejected", "unavailable_or_nonharmonized:" + ",".join(missing)
     if all(x in target_gp_vars for x in used):
-        return "strict_target_gp_input", 1.0, ""
-    return "eligible_predictor_pool", 0.75, ""
-
-
-def scope_score(scope: str, cfg: dict[str, Any], default_score: float) -> float:
-    if scope == "strict_target_gp_input":
-        return safe_float(cfg.get("scope_scores", {}).get("strict_target_gp_input"), 1.0)
-    if scope == "eligible_predictor_pool":
-        return safe_float(cfg.get("scope_scores", {}).get("eligible_predictor_pool"), default_score)
-    return default_score
+        return "strict_target_gp_input", ""
+    return "eligible_predictor_pool", ""
 
 
 def build_candidates(cfg: dict[str, Any], knowledge: dict[str, dict[str, Any]]) -> list[Candidate]:
@@ -348,23 +292,20 @@ def build_candidates(cfg: dict[str, Any], knowledge: dict[str, dict[str, Any]]) 
             if target == source:
                 continue
             relation = relation_lookup(cfg, source, target)
-            if relation < safe_float(cfg.get("candidate_ranking", {}).get("min_relation_weight"), 0.0):
+            if relation < float(cfg["min_relation_weight"]):
                 continue
             for i, rec in enumerate(phasea_records(payload)):
                 expr = str(rec.get("expression", ""))
                 used = extract_variables(expr, data_pools[target] | source_pool)
-                scope, scope_score_value, reason = candidate_input_scope(used, target_gp[target], data_pools[target], manifest)
+                scope, reason = candidate_input_scope(used, target_gp[target], data_pools[target], manifest)
                 if reason:
                     rejected.append({"source_endpoint": source, "target_endpoint": target, "candidate_type": "phaseA_gp", "expression_or_rule": expr, "reason": reason})
                     continue
-                simplicity = clip01(1.0 / max(1.0, safe_float(rec.get("tree_length"), len(used) + 1)))
                 key = "phaseA_gp:" + expr
                 if key in seen_by_target[target]:
                     rejected.append({"source_endpoint": source, "target_endpoint": target, "candidate_type": "phaseA_gp", "expression_or_rule": expr, "reason": "duplicate_of_target_2G_structure"})
                     continue
-                novelty = 1.0
                 seen_by_target[target].add(key)
-                quality = normalize_quality(safe_float(rec.get("coefficient")))
                 candidates.append(Candidate(
                     candidate_id=f"{source}__to__{target}__phaseA__{i}",
                     source_endpoint=source,
@@ -372,51 +313,39 @@ def build_candidates(cfg: dict[str, Any], knowledge: dict[str, dict[str, Any]]) 
                     candidate_type="phaseA_gp",
                     expression_or_rule=expr,
                     used_variables=used,
-                    source_quality=quality,
-                    source_selection_frequency=1.0,
-                    target_signal=clip01(quality * relation),
-                    target_support=scope_score_value,
                     relation_weight=relation,
-                    novelty=novelty,
-                    nonredundancy=novelty,
-                    simplicity=simplicity,
-                    input_scope_score=scope_score(scope, cfg, scope_score_value),
                     input_scope=scope,
                     raw=rec,
                 ))
+            if cfg["phaseC_top_k"] == 0:
+                continue
             for i, rec in enumerate(phasec_records(payload)):
                 expr = str(rec.get("expr") or rec.get("name") or "")
                 used = [str(x) for x in (rec.get("leaf_terms") or rec.get("main_effects") or [])]
                 candidate_type = phasec_candidate_type(rec)
+                main_effects = set(rec.get("main_effects") or [])
                 if candidate_type == "phaseC_and_rule":
-                    support_cfg = cfg.get("phaseC_and_rule_support", {})
-                    support_n = safe_float(rec.get("support_inter_n"), 0.0)
-                    support_events = safe_float(rec.get("support_inter_events"), 0.0)
-                    support_nonevents = max(0.0, support_n - support_events)
-                    if len(used) > int(support_cfg.get("max_rule_length", 999)):
-                        rejected.append({"source_endpoint": source, "target_endpoint": target, "candidate_type": candidate_type, "expression_or_rule": expr, "reason": "phaseC_and_rule_length_gate_failed"})
-                        continue
-                    if (
-                        support_n < safe_float(support_cfg.get("minimum_support_n"), 0.0)
-                        or support_events < safe_float(support_cfg.get("minimum_support_events"), 0.0)
-                        or support_nonevents < safe_float(support_cfg.get("minimum_support_nonevents"), 0.0)
-                    ):
-                        rejected.append({"source_endpoint": source, "target_endpoint": target, "candidate_type": candidate_type, "expression_or_rule": expr, "reason": "phaseC_and_rule_support_gate_failed"})
-                        continue
-                scope, scope_score_value, reason = candidate_input_scope(used, target_gp[target], data_pools[target], manifest)
+                    pair = rec.get("interaction_pair") or []
+                    valid_rule = (
+                        isinstance(pair, list)
+                        and len(used) == len(set(used)) == len(pair) == 2
+                        and set(used) == set(pair) == main_effects
+                        and bool(rec.get("interaction"))
+                    )
+                else:
+                    valid_rule = len(used) == 1 and set(used) == main_effects and not rec.get("interaction")
+                if not valid_rule:
+                    rejected.append({"source_endpoint": source, "target_endpoint": target, "candidate_type": candidate_type, "expression_or_rule": expr, "reason": "invalid_phaseC_rule_structure"})
+                    continue
+                scope, reason = candidate_input_scope(used, target_gp[target], data_pools[target], manifest)
                 if reason:
                     rejected.append({"source_endpoint": source, "target_endpoint": target, "candidate_type": candidate_type, "expression_or_rule": expr, "reason": reason})
                     continue
-                raw_quality = safe_float(rec.get("fitness"), safe_float(rec.get("train_loglik_improvement")))
-                quality = normalize_quality(raw_quality)
                 key = candidate_type + ":" + expr
                 if key in seen_by_target[target]:
                     rejected.append({"source_endpoint": source, "target_endpoint": target, "candidate_type": candidate_type, "expression_or_rule": expr, "reason": "duplicate_of_target_2G_structure"})
                     continue
-                novelty = 1.0
                 seen_by_target[target].add(key)
-                support_n = safe_float(rec.get("support_inter_n"), 0.0)
-                support_score = clip01(math.log1p(max(0.0, support_n)) / 5.0) if support_n else scope_score_value
                 candidates.append(Candidate(
                     candidate_id=f"{source}__to__{target}__{candidate_type}__{i}",
                     source_endpoint=source,
@@ -424,15 +353,7 @@ def build_candidates(cfg: dict[str, Any], knowledge: dict[str, dict[str, Any]]) 
                     candidate_type=candidate_type,
                     expression_or_rule=expr,
                     used_variables=used,
-                    source_quality=quality,
-                    source_selection_frequency=source_frequency(rec),
-                    target_signal=clip01(quality * relation),
-                    target_support=support_score,
                     relation_weight=relation,
-                    novelty=novelty,
-                    nonredundancy=novelty,
-                    simplicity=clip01(1.0 / max(1.0, safe_float(rec.get("complexity"), len(used) + 1))),
-                    input_scope_score=scope_score(scope, cfg, scope_score_value),
                     input_scope=scope,
                     raw=rec,
                 ))
@@ -658,12 +579,12 @@ def run_external_validation(
     cfg: dict[str, Any],
     knowledge: dict[str, dict[str, Any]],
     candidates: list[Candidate],
-    best_details: dict[str, Any],
+    transfer_plan: dict[str, Any],
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     branch_root = Path(cfg["_output_root"])
     candidate_by_id = {c.candidate_id: c for c in candidates}
     accepted_by_target: dict[str, list[Candidate]] = {name: [] for name in endpoint_names(cfg)}
-    for item in best_details.get("accepted_transfers", []):
+    for item in transfer_plan.get("accepted_transfers", []):
         cand = candidate_by_id.get(str(item.get("candidate_id")))
         if cand is not None:
             accepted_by_target[cand.target_endpoint].append(cand)
@@ -735,7 +656,7 @@ def run_external_validation(
             "number_of_accepted_phaseC_AND_rule_transfers": sum(c.candidate_type == "phaseC_and_rule" for c in accepted),
             "number_of_accepted_phaseC_main_effect_transfers": sum(c.candidate_type == "phaseC_main_effect" for c in accepted),
             "final_transferred_objects": json.dumps(transfer_records, ensure_ascii=False),
-            "final_gp_policy_tree": best_details.get("policy_tree"),
+            "ranking_method": transfer_plan["ranking_method"],
             "evaluation_backend": "original_single_target_staged_model",
             "final_model": final_result.get("final_model"),
             "zero_exchange_reconstructed_cindex": zero_result["external_cindex"],
@@ -747,8 +668,7 @@ def run_external_validation(
     df.to_csv(branch_root / f"external_validation_{label}.csv", index=False, encoding="utf-8-sig")
     df.to_excel(branch_root / f"external_validation_{label}.xlsx", index=False)
     audit = {
-        "mimic_used_only_after_exchange_policy_freezing": True,
-        "mimic_not_used_during_gp_policy_evolution": True,
+        "mimic_used_only_after_transfer_selection": True,
         "mimic_not_used_during_candidate_ranking": True,
         "mimic_not_used_during_internal_cv_selection": True,
         "external_validation_rows": len(rows),
@@ -771,13 +691,13 @@ def evaluate_final_plan_internal(
     cfg: dict[str, Any],
     target_frames: dict[str, dict[str, Any]],
     candidates: list[Candidate],
-    best_details: dict[str, Any],
+    transfer_plan: dict[str, Any],
 ) -> dict[str, dict[str, Any]]:
     candidate_by_id = {candidate.candidate_id: candidate for candidate in candidates}
     accepted_by_target: dict[str, list[Candidate]] = {
         name: [] for name in endpoint_names(cfg)
     }
-    for item in best_details.get("accepted_transfers", []):
+    for item in transfer_plan.get("accepted_transfers", []):
         candidate = candidate_by_id.get(str(item.get("candidate_id")))
         if candidate is not None:
             accepted_by_target[candidate.target_endpoint].append(candidate)
@@ -808,92 +728,20 @@ def evaluate_final_plan_internal(
     return output
 
 
-def build_policy_toolbox(seed: int, cfg: dict[str, Any]) -> tuple[base.Toolbox, gp.PrimitiveSet]:
-    random.seed(seed)
-    pset = gp.PrimitiveSet("POLICY", 10)
-    names = [
-        "R",
-        "source_quality",
-        "source_selection_frequency",
-        "target_signal",
-        "target_support",
-        "novelty",
-        "nonredundancy",
-        "simplicity",
-        "candidate_type",
-        "input_scope_score",
-    ]
-    pset.renameArguments(**{f"ARG{i}": name for i, name in enumerate(names)})
-    pset.addPrimitive(lambda a, b: clip01(a + b), 2, name="add")
-    pset.addPrimitive(lambda a, b: clip01(a - b), 2, name="subtract")
-    pset.addPrimitive(lambda a, b: clip01(a * b), 2, name="multiply")
-    pset.addPrimitive(protected_division, 2, name="protected_division")
-    pset.addPrimitive(min, 2, name="min")
-    pset.addPrimitive(max, 2, name="max")
-    pset.addPrimitive(average, 2, name="average")
-    pset.addPrimitive(clip01, 1, name="clip01")
-    pset.addPrimitive(sqrt_abs, 1, name="sqrt_abs")
-    pset.addPrimitive(log1p_abs, 1, name="log1p_abs")
-    for value in [0.0, 0.25, 0.5, 0.75, 1.0]:
-        pset.addTerminal(value)
-
-    if not hasattr(creator, "FitnessMaxPolicyTree"):
-        creator.create("FitnessMaxPolicyTree", base.Fitness, weights=(1.0,))
-    if not hasattr(creator, "PolicyTreeIndividual"):
-        creator.create("PolicyTreeIndividual", gp.PrimitiveTree, fitness=creator.FitnessMaxPolicyTree)
-
-    toolbox = base.Toolbox()
-    toolbox.register("expr", gp.genHalfAndHalf, pset=pset, min_=1, max_=3)
-    toolbox.register("individual", tools.initIterate, creator.PolicyTreeIndividual, toolbox.expr)
-    toolbox.register("population", tools.initRepeat, list, toolbox.individual)
-    toolbox.register("compile", gp.compile, pset=pset)
-    policy_cfg = cfg.get("policy", {})
-    toolbox.register("select", tools.selTournament, tournsize=int(policy_cfg.get("tournament_size", 2)))
-    toolbox.register("mate", gp.cxOnePoint)
-    toolbox.register("expr_mut", gp.genFull, min_=0, max_=2)
-    toolbox.register("mutate", gp.mutUniform, expr=toolbox.expr_mut, pset=pset)
-    max_height = int(policy_cfg.get("max_height", 4))
-    max_nodes = int(policy_cfg.get("max_nodes", 25))
-    toolbox.decorate("mate", gp.staticLimit(key=operator.attrgetter("height"), max_value=max_height))
-    toolbox.decorate("mutate", gp.staticLimit(key=operator.attrgetter("height"), max_value=max_height))
-    toolbox.decorate("mate", gp.staticLimit(key=len, max_value=max_nodes))
-    toolbox.decorate("mutate", gp.staticLimit(key=len, max_value=max_nodes))
-    return toolbox, pset
-
-
-def candidate_type_score(candidate_type: str, cfg: dict[str, Any]) -> float:
-    scores = cfg.get("candidate_type_scores", {})
-    return safe_float(scores.get(candidate_type), CANDIDATE_TYPE_SCORE.get(candidate_type, 0.0))
-
-
-def candidate_args(c: Candidate, cfg: dict[str, Any]) -> tuple[float, ...]:
-    return (
-        c.relation_weight,
-        c.source_quality,
-        c.source_selection_frequency,
-        c.target_signal,
-        c.target_support,
-        c.novelty,
-        c.nonredundancy,
-        c.simplicity,
-        candidate_type_score(c.candidate_type, cfg),
-        c.input_scope_score,
-    )
-
-
 def apply_current_acceptance(result: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     output = dict(result)
     status = str(output.get("status", "cox_failed"))
     fold_deltas = [float(value) for value in output.get("fold_deltas", [])]
-    delta = float(output.get("delta", 0.0))
-    acceptance = cfg["acceptance"]
-    accepted = (
-        status == "ok"
-        and delta >= float(acceptance["minimum_delta_cindex"])
-        and sum(value > 0 for value in fold_deltas) >= int(acceptance["positive_folds_min"])
-        and bool(fold_deltas)
-        and min(fold_deltas) >= float(acceptance["worst_fold_drop_min"])
-    )
+    is_phase_c_rule = output.get("candidate_type") in {"phaseC_main_effect", "phaseC_and_rule"}
+    accepted = status == "ok" and bool(fold_deltas)
+    if accepted:
+        if is_phase_c_rule:
+            accepted = all(value > 0.0 for value in fold_deltas)
+        else:
+            accepted = (
+                sum(value > 0 for value in fold_deltas) >= cfg["positive_folds_min"]
+                and min(fold_deltas) >= float(cfg["worst_fold_drop_min"])
+            )
     output["accepted"] = accepted
     output["reason"] = (
         "accepted"
@@ -985,149 +833,60 @@ def evaluate_candidate(target_frame: dict[str, Any], cand: Candidate, cfg: dict[
 
 
 def apply_transfer_capacity(accepted: list[dict[str, Any]], cfg: dict[str, Any]) -> list[dict[str, Any]]:
-    capacity = cfg.get("transfer_capacity", {})
-    if not capacity:
-        return accepted
-    max_total = int(capacity.get("max_total_accepted_transfers", 10_000))
-    max_per_target = int(capacity.get("max_accepted_total_per_target", 10_000))
-    max_by_type = {
-        "phaseA_gp": int(capacity.get("max_phaseA_accepted_per_target", 10_000)),
-        "phaseC_and_rule": int(capacity.get("max_phaseC_and_accepted_per_target", 10_000)),
-        "phaseC_main_effect": int(capacity.get("max_phaseC_main_accepted_per_target", 10_000)),
-    }
-    max_source_target_type = int(capacity.get("max_features_per_source_target_type", 10_000))
-    kept: list[dict[str, Any]] = []
-    count_target: dict[str, int] = {}
-    count_target_type: dict[tuple[str, str], int] = {}
-    count_source_target_type: dict[tuple[str, str, str], int] = {}
-    for item in sorted(accepted, key=lambda x: float(x.get("delta", 0.0)), reverse=True):
-        target = str(item.get("target_endpoint"))
-        source = str(item.get("source_endpoint"))
-        ctype = str(item.get("candidate_type"))
-        if len(kept) >= max_total:
-            break
-        if count_target.get(target, 0) >= max_per_target:
-            continue
-        if count_target_type.get((target, ctype), 0) >= max_by_type.get(ctype, 10_000):
-            continue
-        if count_source_target_type.get((source, target, ctype), 0) >= max_source_target_type:
-            continue
-        kept.append(item)
-        count_target[target] = count_target.get(target, 0) + 1
-        count_target_type[(target, ctype)] = count_target_type.get((target, ctype), 0) + 1
-        count_source_target_type[(source, target, ctype)] = count_source_target_type.get((source, target, ctype), 0) + 1
-    return kept
+    ranked = sorted(accepted, key=lambda item: float(item["delta"]), reverse=True)
+    return ranked[:cfg["max_total_accepted_transfers"]]
 
 
-def score_policy(
-    individual: Any,
-    toolbox: base.Toolbox,
+def select_transfers(
     cfg: dict[str, Any],
     candidates: list[Candidate],
     target_frames: dict[str, dict[str, Any]],
-) -> tuple[float, dict[str, Any]]:
-    func = toolbox.compile(expr=individual)
-    by_target: dict[str, list[tuple[float, Candidate]]] = {name: [] for name in target_frames}
-    for cand in candidates:
-        try:
-            score = clip01(func(*candidate_args(cand, cfg)))
-        except Exception:
-            score = 0.0
-        by_target[cand.target_endpoint].append((score, cand))
+) -> dict[str, Any]:
+    by_target: dict[str, list[Candidate]] = {target: [] for target in target_frames}
+    for candidate in candidates:
+        by_target[candidate.target_endpoint].append(candidate)
 
-    accepted: list[dict[str, Any]] = []
+    phase_a_top_k = cfg["phaseA_top_k"]
+    phase_c_top_k = cfg["phaseC_top_k"]
     evaluated: list[dict[str, Any]] = []
-    max_per_target = int(cfg["smoke"].get("top_k_transfer_candidates", cfg["smoke"].get("max_candidates_per_target", 1)))
-    top_k_by_type = cfg["smoke"].get("top_k_by_candidate_type", {})
-    endpoint_best_delta: dict[str, float] = {}
-    endpoint_avg_topk_delta: dict[str, float] = {}
-    endpoint_stability: dict[str, float] = {}
+    eligible: list[dict[str, Any]] = []
     endpoint_evaluated_by_type: dict[str, dict[str, int]] = {}
-    for target, scored in by_target.items():
-        scored = sorted(scored, key=lambda x: x[0], reverse=True)
-        endpoint_best_delta[target] = 0.0
-        target_results: list[dict[str, Any]] = []
-        selected: list[tuple[float, Candidate]] = []
-        seen_ids: set[str] = set()
-        if isinstance(top_k_by_type, dict) and top_k_by_type:
-            for candidate_type, type_k in top_k_by_type.items():
-                type_scored = [(score, cand) for score, cand in scored if cand.candidate_type == candidate_type]
-                for score, cand in type_scored[: int(type_k)]:
-                    if cand.candidate_id not in seen_ids:
-                        selected.append((score, cand))
-                        seen_ids.add(cand.candidate_id)
-        else:
-            selected = scored[:max_per_target]
-        selected = sorted(selected, key=lambda x: x[0], reverse=True)
-        endpoint_evaluated_by_type[target] = {}
-        for score, cand in selected:
-            endpoint_evaluated_by_type[target][cand.candidate_type] = endpoint_evaluated_by_type[target].get(cand.candidate_type, 0) + 1
-            result = evaluate_candidate(target_frames[target], cand, cfg)
-            result["policy_score"] = score
-            evaluated.append(result)
-            target_results.append(result)
-            endpoint_best_delta[target] = max(endpoint_best_delta[target], float(result["delta"]))
-            if result["accepted"]:
-                accepted.append(result)
-        endpoint_avg_topk_delta[target] = float(np.mean([float(r.get("delta", 0.0)) for r in target_results])) if target_results else 0.0
-        endpoint_stability[target] = float(np.mean([min(r.get("fold_deltas") or [0.0]) for r in target_results])) if target_results else 0.0
-    accepted_before_capacity = list(accepted)
-    accepted = apply_transfer_capacity(accepted, cfg)
+    for target, pool in by_target.items():
+        # Stable sorting retains the candidate-pool order when weights tie.
+        ranked = sorted(pool, key=lambda candidate: candidate.relation_weight, reverse=True)
+        expressions = [candidate for candidate in ranked if candidate.candidate_type == "phaseA_gp"]
+        rules = [candidate for candidate in ranked if candidate.candidate_type != "phaseA_gp"]
+        shortlist = expressions[:phase_a_top_k] + rules[:phase_c_top_k]
+        shortlist.sort(key=lambda candidate: candidate.relation_weight, reverse=True)
 
-    deltas = list(endpoint_best_delta.values())
-    avg_topk = list(endpoint_avg_topk_delta.values())
-    stability_values = list(endpoint_stability.values())
-    improved = sum(x >= float(cfg["acceptance"]["minimum_delta_cindex"]) for x in deltas)
-    harmed = sum(x < -0.005 for x in deltas)
-    cox_failed_count = sum(1 for r in evaluated if r.get("status") == "cox_failed")
-    mean_delta = float(np.mean(deltas)) if deltas else 0.0
-    mean_topk_delta = float(np.mean(avg_topk)) if avg_topk else 0.0
-    mean_stability = float(np.mean(stability_values)) if stability_values else 0.0
-    worst_delta = min(deltas) if deltas else 0.0
-    complexity_penalty = 0.002 * len(individual)
-    accepted_penalty = 0.003 * max(0, len(accepted) - len(target_frames))
-    cox_failure_penalty = 0.02 * cox_failed_count
-    fitness = (
-        mean_delta
-        + 0.40 * mean_topk_delta
-        + 0.20 * mean_stability
-        + 0.02 * improved
-        + 0.004 * len(accepted)
-        - 0.03 * harmed
-        + min(0.0, worst_delta)
-        - complexity_penalty
-        - accepted_penalty
-        - cox_failure_penalty
-    )
-    details = {
-        "policy_tree": str(individual),
-        "fitness": fitness,
-        "mean_endpoint_improvement": mean_delta,
-        "mean_topk_candidate_delta": mean_topk_delta,
-        "mean_fold_stability": mean_stability,
-        "endpoint_best_delta": endpoint_best_delta,
-        "endpoint_avg_topk_delta": endpoint_avg_topk_delta,
-        "endpoint_stability": endpoint_stability,
-        "improved_endpoint_count": improved,
-        "harmed_endpoint_count": harmed,
-        "cox_failed_evaluation_count": cox_failed_count,
-        "cox_failure_penalty": cox_failure_penalty,
-        "top_k_transfer_candidates": max_per_target,
-        "top_k_by_candidate_type": top_k_by_type,
+        type_counts: dict[str, int] = {}
+        for candidate in shortlist:
+            candidate_type = candidate.candidate_type
+            type_counts[candidate_type] = type_counts.get(candidate_type, 0) + 1
+            result = evaluate_candidate(target_frames[target], candidate, cfg)
+            result["relation_weight"] = candidate.relation_weight
+            evaluated.append(result)
+            if result["accepted"]:
+                eligible.append(result)
+        endpoint_evaluated_by_type[target] = type_counts
+
+    return {
+        "ranking_method": "relation_weight",
+        "phaseA_top_k": phase_a_top_k,
+        "phaseC_top_k": phase_c_top_k,
         "endpoint_evaluated_by_type": endpoint_evaluated_by_type,
-        "accepted_transfers_before_capacity": accepted_before_capacity,
-        "accepted_transfers": accepted,
+        "accepted_transfers_before_capacity": eligible,
+        "accepted_transfers": apply_transfer_capacity(eligible, cfg),
         "evaluated_transfers": evaluated,
-        "tree_size": len(individual),
+        "cox_failed_evaluation_count": sum(row.get("status") == "cox_failed" for row in evaluated),
     }
-    return (fitness,), details
 
 
 def run_smoke(config_path: Path) -> dict[str, Any]:
     cfg = load_config(config_path)
     branch_root = Path(cfg["_output_root"])
     branch_root.mkdir(parents=True, exist_ok=True)
-    for dirname in ["knowledge_library", "candidate_pool", "evolution_results", "audit", "smoke_test"]:
+    for dirname in ["knowledge_library", "candidate_pool", "transfer_results", "audit", "smoke_test"]:
         (branch_root / dirname).mkdir(exist_ok=True)
 
     knowledge = load_knowledge(cfg)
@@ -1140,64 +899,20 @@ def run_smoke(config_path: Path) -> dict[str, Any]:
     cox_failure_check = cox_failure_handling_self_check()
     if not cox_failure_check["passed"]:
         raise RuntimeError("Cox failure handling self-check failed.")
-    toolbox, _pset = build_policy_toolbox(int(cfg["smoke"]["random_seed"]), cfg)
-
-    eval_details: list[dict[str, Any]] = []
-
-    def evaluate(individual):
-        fitness, details = score_policy(individual, toolbox, cfg, candidates, target_frames)
-        eval_details.append(details)
-        return fitness
-
-    toolbox.register("evaluate", evaluate)
-    policy_cfg = cfg.get("policy", {})
-    pop = toolbox.population(n=int(policy_cfg.get("pop_size", cfg["smoke"].get("population", 4))))
-    hof = tools.HallOfFame(1)
-    stats = tools.Statistics(lambda ind: ind.fitness.values[0])
-    stats.register("avg", np.mean)
-    stats.register("max", np.max)
-    logbook = tools.Logbook()
-    logbook.header = ["gen", "nevals", "avg", "max"]
-
-    first_generation_examples = [str(ind) for ind in pop[: min(3, len(pop))]]
-    cxpb = float(policy_cfg.get("crossover_prob", 0.5))
-    mutpb = float(policy_cfg.get("mutation_prob", 0.3))
-    n_gen = int(policy_cfg.get("n_gen", cfg["smoke"].get("generations", 2)))
-    elite_n = max(0, min(int(policy_cfg.get("elite_n", 1)), len(pop) - 1))
-    invalid = [ind for ind in pop if not ind.fitness.valid]
-    for ind, fit in zip(invalid, map(toolbox.evaluate, invalid)):
-        ind.fitness.values = fit
-    hof.update(pop)
-    record = stats.compile(pop)
-    logbook.record(gen=0, nevals=len(invalid), **record)
-    for gen in range(1, n_gen + 1):
-        elites = [deepcopy(ind) for ind in tools.selBest(pop, elite_n)] if elite_n else []
-        offspring = [deepcopy(ind) for ind in toolbox.select(pop, len(pop) - elite_n)]
-        offspring = algorithms.varAnd(offspring, toolbox, cxpb=cxpb, mutpb=mutpb)
-        invalid = [ind for ind in offspring if not ind.fitness.valid]
-        for ind, fit in zip(invalid, map(toolbox.evaluate, invalid)):
-            ind.fitness.values = fit
-        pop = elites + offspring
-        hof.update(pop)
-        record = stats.compile(pop)
-        logbook.record(gen=gen, nevals=len(invalid), **record)
-
-    best = hof[0]
-    _fitness, best_details = score_policy(best, toolbox, cfg, candidates, target_frames)
-    generation_rows = [dict(row) for row in logbook]
+    transfer_plan = select_transfers(cfg, candidates, target_frames)
     final_plan_internal_cv = evaluate_final_plan_internal(
-        cfg, target_frames, candidates, best_details
+        cfg, target_frames, candidates, transfer_plan
     )
-    external_rows, external_audit = run_external_validation(cfg, knowledge, candidates, best_details)
+    external_rows, external_audit = run_external_validation(cfg, knowledge, candidates, transfer_plan)
 
     safety = {
         "no_single_target_gp_rerun_occurred": True,
         "no_new_gp_expression_generation_occurred": True,
         "no_new_phaseC_rule_generation_occurred": True,
-        "no_mimic_metric_used_during_evolution": True,
+        "no_mimic_metric_used_during_transfer_selection": True,
         "forbidden_mimic_or_external_files_accessed": [],
         "evaluation_data_role": "eICU_internal_cv_only",
-        "mimic_role": "final_external_validation_after_policy_freezing_only",
+        "mimic_role": "final_external_validation_after_transfer_selection",
     }
     audit = {
         "branch_name": cfg["branch_name"],
@@ -1210,30 +925,7 @@ def run_smoke(config_path: Path) -> dict[str, Any]:
     }
     write_json(branch_root / "audit" / "safety_audit.json", safety)
     write_json(branch_root / "audit" / "run_audit.json", audit)
-    write_json(branch_root / "evolution_results" / "generation_statistics.json", generation_rows)
-    write_json(branch_root / "evolution_results" / "best_policy_tree.json", best_details)
-    write_json(branch_root / "evolution_results" / "evolution_statistics.json", {
-        "generations": generation_rows,
-        "best_policy_tree": best_details["policy_tree"],
-        "fitness": best_details["fitness"],
-        "accepted_transfers": best_details["accepted_transfers"],
-        "accepted_phaseA_gp_transfer_count": sum(x.get("candidate_type") == "phaseA_gp" for x in best_details["accepted_transfers"]),
-        "accepted_phaseC_AND_rule_transfer_count": sum(x.get("candidate_type") == "phaseC_and_rule" for x in best_details["accepted_transfers"]),
-        "accepted_phaseC_main_effect_transfer_count": sum(x.get("candidate_type") == "phaseC_main_effect" for x in best_details["accepted_transfers"]),
-        "endpoint_cv_improvement": best_details["endpoint_best_delta"],
-        "endpoint_avg_topk_delta": best_details["endpoint_avg_topk_delta"],
-        "endpoint_stability": best_details["endpoint_stability"],
-        "mean_topk_candidate_delta": best_details["mean_topk_candidate_delta"],
-        "mean_fold_stability": best_details["mean_fold_stability"],
-        "improved_endpoint_count": best_details["improved_endpoint_count"],
-        "harmed_endpoint_count": best_details["harmed_endpoint_count"],
-        "cox_failed_evaluation_count": best_details["cox_failed_evaluation_count"],
-        "cox_failure_penalty": best_details["cox_failure_penalty"],
-        "top_k_transfer_candidates": best_details["top_k_transfer_candidates"],
-        "top_k_by_candidate_type": best_details["top_k_by_candidate_type"],
-        "endpoint_evaluated_by_type": best_details["endpoint_evaluated_by_type"],
-        "evaluated_transfer_count": len(best_details["evaluated_transfers"]),
-    })
+    write_json(branch_root / "transfer_results" / "relation_ranking.json", transfer_plan)
 
     smoke_summary = {
         "success": True,
@@ -1246,17 +938,16 @@ def run_smoke(config_path: Path) -> dict[str, Any]:
         "phaseC_main_effect_candidate_count": sum(c.candidate_type == "phaseC_main_effect" for c in candidates),
         "strict_target_gp_input_candidates": sum(c.input_scope == "strict_target_gp_input" for c in candidates),
         "eligible_predictor_pool_candidates": sum(c.input_scope == "eligible_predictor_pool" for c in candidates),
-        "top_k_transfer_candidates": best_details["top_k_transfer_candidates"],
-        "top_k_by_candidate_type": best_details["top_k_by_candidate_type"],
-        "endpoint_evaluated_by_type": best_details["endpoint_evaluated_by_type"],
-        "first_generation_policy_tree_examples": first_generation_examples,
-        "best_policy_tree": str(best),
-        "best_fitness": best_details["fitness"],
-        "accepted_transfer_examples": best_details["accepted_transfers"][:5],
-        "accepted_phaseA_gp_transfer_count": sum(x.get("candidate_type") == "phaseA_gp" for x in best_details["accepted_transfers"]),
-        "accepted_phaseC_AND_rule_transfer_count": sum(x.get("candidate_type") == "phaseC_and_rule" for x in best_details["accepted_transfers"]),
-        "accepted_phaseC_main_effect_transfer_count": sum(x.get("candidate_type") == "phaseC_main_effect" for x in best_details["accepted_transfers"]),
-        "cox_failed_evaluation_count": best_details["cox_failed_evaluation_count"],
+        "phaseA_top_k": transfer_plan["phaseA_top_k"],
+        "phaseC_top_k": transfer_plan["phaseC_top_k"],
+        "endpoint_evaluated_by_type": transfer_plan["endpoint_evaluated_by_type"],
+        "ranking_method": transfer_plan["ranking_method"],
+        "evaluated_transfer_count": len(transfer_plan["evaluated_transfers"]),
+        "accepted_transfer_examples": transfer_plan["accepted_transfers"][:5],
+        "accepted_phaseA_gp_transfer_count": sum(x.get("candidate_type") == "phaseA_gp" for x in transfer_plan["accepted_transfers"]),
+        "accepted_phaseC_AND_rule_transfer_count": sum(x.get("candidate_type") == "phaseC_and_rule" for x in transfer_plan["accepted_transfers"]),
+        "accepted_phaseC_main_effect_transfer_count": sum(x.get("candidate_type") == "phaseC_main_effect" for x in transfer_plan["accepted_transfers"]),
+        "cox_failed_evaluation_count": transfer_plan["cox_failed_evaluation_count"],
         "cox_failure_handling_self_check": cox_failure_check,
         "baseline_internal_cv": {
             target: {
@@ -1274,7 +965,7 @@ def run_smoke(config_path: Path) -> dict[str, Any]:
         "outputs": {
             "knowledge_library": str(branch_root / "knowledge_library"),
             "candidate_pool": str(branch_root / "candidate_pool"),
-            "evolution_results": str(branch_root / "evolution_results"),
+            "transfer_results": str(branch_root / "transfer_results"),
             "audit": str(branch_root / "audit"),
             "smoke_test": str(branch_root / "smoke_test"),
         },
