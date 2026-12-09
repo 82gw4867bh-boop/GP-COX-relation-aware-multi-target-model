@@ -57,6 +57,15 @@ ALLOWED_EXCHANGE_PARAMS = {
     "CROSS_ENDPOINT_CROSSOVER_PROB",
     "phaseA_relation_matrix_override",
     "phaseC_relation_matrix_override",
+    "BOUNDARY_MAX_DONORS_PER_CALL",
+    "BOUNDARY_RECIPIENT_POOL_SIZE",
+    "BOUNDARY_MIN_PLACEMENT_GAIN",
+    "BOUNDARY_MAX_MIGRANTS",
+    "BOUNDARY_MIGRATION_GRACE_GENERATIONS",
+    "BOUNDARY_MIGRANT_PARENT_SLOTS",
+    "BOUNDARY_ALLOW_CROSS_FOLD_FALLBACK",
+    "BOUNDARY_PHASEC_SEED_FRACTION",
+    # Older exchange configuration files may still include these overrides.
     "PHASEC_TRANSFER_MODE",
     "PHASEC_TRANSFER_SCORING_MODE",
     "PHASEC_NOVEL_EXTERNAL_RULE_QUOTA_PER_TARGET",
@@ -97,14 +106,6 @@ ALLOWED_EXCHANGE_PARAMS = {
     "EVENT4_PHASEC_MAX_RULES_MULTIPLIER",
     "HOME_PHASEC_MAX_RULES_MULTIPLIER",
     "HOSPLOS_PHASEC_MAX_RULES_MULTIPLIER",
-    "BOUNDARY_MAX_DONORS_PER_CALL",
-    "BOUNDARY_RECIPIENT_POOL_SIZE",
-    "BOUNDARY_MIN_PLACEMENT_GAIN",
-    "BOUNDARY_MAX_MIGRANTS",
-    "BOUNDARY_MIGRATION_GRACE_GENERATIONS",
-    "BOUNDARY_MIGRANT_PARENT_SLOTS",
-    "BOUNDARY_ALLOW_CROSS_FOLD_FALLBACK",
-    "BOUNDARY_PHASEC_SEED_FRACTION",
 }
 
 
@@ -134,7 +135,6 @@ def configure(mode: str, notebook: Path, exchange_params: dict[str, Any] | None 
         raise FileNotFoundError(f"Build the {mode} notebook first: {notebook}")
 
     mt.SINGLE_ENDPOINT_KNOWLEDGE_CACHE = common.G_KNOWLEDGE_ROOT / "single_endpoint_knowledge_cache.json"
-    mt.DEFAULT_SINGLE_ENDPOINT_REFERENCE_ROOT = common.G_KNOWLEDGE_ROOT
     mt.MAIN_EFFECT_LOCK_MODE = "unlocked"
     mt.GP_INPUT_LOCK_MODE = "unlocked"
     mt.SINGLE_NOTEBOOK_BACKEND = notebook
@@ -323,7 +323,6 @@ def main() -> int:
         "--only-profile", common.PROFILE_NAME,
         "--only-ablation", "M3",
         "--output-root", str(output.resolve()),
-        "--single-endpoint-reference-root", str(common.G_KNOWLEDGE_ROOT.resolve()),
         "--notebook-template", str(notebook.resolve()),
         "--trial-id", f"fair_{args.mode}_exchange_hcoxfix_trial010",
     ]

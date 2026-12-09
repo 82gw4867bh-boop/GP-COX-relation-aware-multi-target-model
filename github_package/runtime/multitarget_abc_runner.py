@@ -54,11 +54,6 @@ SELECTED_DIR = OUTPUT_ROOT / "selected_profile"
 LOCKED_STRUCTURE_DIRNAME = "locked_structures"
 LOCKED_STRUCTURE_MANIFEST_NAME = "locked_structure_manifest.json"
 LOCKED_EXTERNAL_VALIDATION_DIRNAME = "locked_structure_external_validation"
-DEFAULT_SINGLE_ENDPOINT_REFERENCE_ROOT = (
-    WORKDIR
-    / "multitarget_profile_optimization_outputs_b_sensitive_v2"
-    / "selected_profile_final_external"
-)
 SINGLE_ENDPOINT_KNOWLEDGE_ROOT = WORKDIR / "single_endpoint_knowledge_outputs"
 SINGLE_ENDPOINT_KNOWLEDGE_CACHE = (
     SINGLE_ENDPOINT_KNOWLEDGE_ROOT / "single_endpoint_knowledge_cache.json"
@@ -2322,389 +2317,6 @@ def sanitize_existing_internal_outputs(output_root: Path) -> int:
     return n
 
 
-def _nan_single_endpoint_reference(endpoint: str, source: str = "missing", warning: str | None = None) -> dict[str, Any]:
-    warnings = [warning] if warning else []
-    return {
-        "single_endpoint_ABC_internal": math.nan,
-        "single_endpoint_ABC_external": math.nan,
-        "single_endpoint_reference_top10_cox_internal": math.nan,
-        "single_endpoint_reference_top10_cox_external": math.nan,
-        "single_endpoint_gp_input_vars": [],
-        "single_endpoint_reference_source": source,
-        "single_endpoint_reference_status": "missing" if source == "missing" else "failed",
-        "parse_warnings": warnings,
-        "target_name": endpoint,
-    }
-
-
-def _jsonish_list(value: Any) -> list[str]:
-    if isinstance(value, list):
-        return [str(x) for x in value]
-    if isinstance(value, str) and value.strip():
-        try:
-            parsed = json.loads(value)
-            if isinstance(parsed, list):
-                return [str(x) for x in parsed]
-        except Exception:
-            pass
-        return [x.strip().strip("'\"") for x in value.strip("[]").split(",") if x.strip()]
-    return []
-
-
-def _first_finite(values: list[Any]) -> float:
-    for value in values:
-        v = legacy.to_float(value)
-        if math.isfinite(v):
-            return v
-    return math.nan
-
-
-def _extract_gp_input_vars_from_workbook_sheets(sheets: dict[str, pd.DataFrame]) -> list[str]:
-    for sheet_name in ["summary", "full_train_audit", "leakage_audit"]:
-        df = sheets.get(sheet_name)
-        if df is None or df.empty:
-            continue
-        for col in df.columns:
-            if str(col).lower() in {"gp_input_vars", "phasea_gp_input_vars", "relation_aware_phasea_current_gp_input_vars"}:
-                vals = [_jsonish_list(x) for x in df[col].dropna().tolist()]
-                vals = [v for v in vals if v]
-                if vals:
-                    return vals[-1]
-    return []
-
-
-def parse_single_endpoint_result_workbook(path: Path, endpoint: str) -> dict[str, Any]:
-    """External reporting only; never used in internal profile selection."""
-    out = _nan_single_endpoint_reference(endpoint, str(path.resolve()))
-    out["single_endpoint_reference_status"] = "loaded"
-    out["workbook_path"] = str(path.resolve())
-    warnings_out: list[str] = []
-    if not path.exists():
-        return _nan_single_endpoint_reference(endpoint, str(path.resolve()), "workbook_missing")
-    try:
-        xl = pd.ExcelFile(path)
-        sheets = {name: pd.read_excel(path, sheet_name=name) for name in xl.sheet_names}
-    except Exception as exc:
-        return _nan_single_endpoint_reference(endpoint, str(path.resolve()), f"workbook_read_failed:{exc}")
-
-    summary = sheets.get("summary", pd.DataFrame())
-    external_results = sheets.get("external_results", pd.DataFrame())
-    fold_results = sheets.get("fold_results", pd.DataFrame())
-
-    abc_external_candidates: list[tuple[str, str, Any]] = []
-    abc_internal_candidates: list[tuple[str, str, Any]] = []
-    cox_external_candidates: list[tuple[str, str, Any]] = []
-    cox_internal_candidates: list[tuple[str, str, Any]] = []
-
-    if not summary.empty:
-        row = summary.iloc[0]
-        for col in ["external_abc_cindex", "ABC_external_cindex", "external_ABC_timevarying_cindex", "ABC_final_cindex", "ABC_timevarying_cindex"]:
-            if col in summary.columns:
-                abc_external_candidates.append(("summary", col, row.get(col)))
-        for col in ["ABC_internal_cindex", "internal_abc_cindex", "abc_internal_cindex"]:
-            if col in summary.columns:
-                abc_internal_candidates.append(("summary", col, row.get(col)))
-        for col in ["reference_top10_external_cindex", "external_reference_top10_cox_cindex"]:
-            if col in summary.columns:
-                cox_external_candidates.append(("summary", col, row.get(col)))
-        for col in ["reference_top10_internal_cindex", "internal_reference_top10_cox_cindex"]:
-            if col in summary.columns:
-                cox_internal_candidates.append(("summary", col, row.get(col)))
-
-    if not external_results.empty:
-        cols_l = {str(c).lower(): c for c in external_results.columns}
-        model_col = next((cols_l[k] for k in ["model_name", "model", "method", "stage", "name", "phase", "config"] if k in cols_l), None)
-        ext_col = next((cols_l[k] for k in ["external_cindex", "cindex_external", "abc_external_cindex"] if k in cols_l), None)
-        int_col = next((cols_l[k] for k in ["internal_cindex", "abc_internal_cindex", "train_cindex"] if k in cols_l), None)
-        if model_col is not None:
-            labels = external_results[model_col].astype(str).str.lower()
-            if ext_col is not None:
-                cox_rows = external_results[labels.str.contains("reference_top10_cox", regex=False, na=False)]
-                for _, r in cox_rows.iterrows():
-                    cox_external_candidates.append(("external_results", str(ext_col), r.get(ext_col)))
-                abc_rows = external_results[
-                    labels.str.contains("abc", regex=False, na=False)
-                    & ~labels.str.contains("reference_top10_cox", regex=False, na=False)
-                ]
-                if len(abc_rows):
-                    preferred = abc_rows[labels.loc[abc_rows.index].isin(["abc", "final_abc", "gpabc", "abc_timevarying"])]
-                    abc_rows = preferred if len(preferred) else abc_rows
-                    for _, r in abc_rows.iterrows():
-                        abc_external_candidates.append(("external_results", str(ext_col), r.get(ext_col)))
-            if int_col is not None:
-                cox_rows = external_results[labels.str.contains("reference_top10_cox", regex=False, na=False)]
-                for _, r in cox_rows.iterrows():
-                    cox_internal_candidates.append(("external_results", str(int_col), r.get(int_col)))
-                abc_rows = external_results[
-                    labels.str.contains("abc", regex=False, na=False)
-                    & ~labels.str.contains("reference_top10_cox", regex=False, na=False)
-                ]
-                for _, r in abc_rows.iterrows():
-                    abc_internal_candidates.append(("external_results", str(int_col), r.get(int_col)))
-
-    if not fold_results.empty:
-        if "abc_final_cindex" in fold_results.columns:
-            abc_internal_candidates.append(("fold_results", "abc_final_cindex_mean", pd.to_numeric(fold_results["abc_final_cindex"], errors="coerce").mean()))
-
-    def choose(candidates: list[tuple[str, str, Any]]) -> tuple[float, str, str]:
-        finite = [(s, c, legacy.to_float(v)) for s, c, v in candidates if math.isfinite(legacy.to_float(v))]
-        if not finite:
-            return math.nan, "", ""
-        if len(finite) > 1:
-            warnings_out.append(f"multiple_candidates:{finite[:4]}")
-        s, c, v = finite[0]
-        return v, s, c
-
-    abc_external, sheet_abc, col_abc = choose(abc_external_candidates)
-    abc_internal, sheet_abc_int, col_abc_int = choose(abc_internal_candidates)
-    cox_external, sheet_cox, col_cox = choose(cox_external_candidates)
-    cox_internal, sheet_cox_int, col_cox_int = choose(cox_internal_candidates)
-
-    expected = {
-        "death_hospice": 0.772009,
-        "institutional_nonhome": 0.730875,
-        "icu_los_gt7d": 0.612089,
-        "later_icu_same_hadm": 0.616801,
-        "home": 0.746667,
-        "hosp_los_gt14d": 0.661496,
-    }.get(endpoint)
-    if expected is not None and math.isfinite(abc_external) and abs(abc_external - expected) > 1e-4:
-        warnings_out.append(f"abc_external_differs_from_sanity_check:parsed={abc_external},expected={expected}")
-        print(
-            f"[MT-ABC][Single endpoint reference warning] parsed single ABC external differs from expected sanity check for {endpoint}",
-            flush=True,
-        )
-
-    out.update({
-        "single_endpoint_ABC_internal": abc_internal,
-        "single_endpoint_ABC_external": abc_external,
-        "single_endpoint_reference_top10_cox_internal": cox_internal,
-        "single_endpoint_reference_top10_cox_external": cox_external,
-        "single_endpoint_gp_input_vars": _extract_gp_input_vars_from_workbook_sheets(sheets),
-        "single_endpoint_reference_source": str(path.resolve()),
-        "single_endpoint_reference_status": "loaded" if math.isfinite(abc_external) or math.isfinite(cox_external) else "parse_failed",
-        "parsed_sheet_for_abc": sheet_abc,
-        "parsed_sheet_for_cox": sheet_cox,
-        "parsed_column_for_abc_external": col_abc,
-        "parsed_column_for_cox_external": col_cox,
-        "parsed_column_for_abc_internal": col_abc_int,
-        "parsed_column_for_cox_internal": col_cox_int,
-        "parse_warnings": warnings_out,
-    })
-    return out
-
-
-def write_single_endpoint_reference_summary(refs: dict[str, dict[str, Any]], output_root: Path) -> None:
-    """External reporting only; never used in internal profile selection."""
-    rows = []
-    for endpoint in ENDPOINTS:
-        r = refs.get(endpoint, _nan_single_endpoint_reference(endpoint))
-        rows.append({
-            "target_id": ENDPOINT_IDS[endpoint],
-            "target_name": endpoint,
-            "single_endpoint_ABC_internal": r.get("single_endpoint_ABC_internal"),
-            "single_endpoint_ABC_external": r.get("single_endpoint_ABC_external"),
-            "single_endpoint_reference_top10_cox_internal": r.get("single_endpoint_reference_top10_cox_internal"),
-            "single_endpoint_reference_top10_cox_external": r.get("single_endpoint_reference_top10_cox_external"),
-            "single_endpoint_gp_input_vars": json.dumps(r.get("single_endpoint_gp_input_vars", []), ensure_ascii=False),
-            "single_endpoint_reference_source": r.get("single_endpoint_reference_source"),
-            "single_endpoint_reference_status": r.get("single_endpoint_reference_status"),
-            "parsed_sheet_for_abc": r.get("parsed_sheet_for_abc"),
-            "parsed_sheet_for_cox": r.get("parsed_sheet_for_cox"),
-            "parsed_column_for_abc_external": r.get("parsed_column_for_abc_external"),
-            "parsed_column_for_cox_external": r.get("parsed_column_for_cox_external"),
-            "parsed_column_for_abc_internal": r.get("parsed_column_for_abc_internal"),
-            "parsed_column_for_cox_internal": r.get("parsed_column_for_cox_internal"),
-            "parse_warnings": json.dumps(r.get("parse_warnings", []), ensure_ascii=False),
-        })
-    summary_dir = Path(output_root) / "summaries"
-    summary_dir.mkdir(parents=True, exist_ok=True)
-    safe_to_excel(pd.DataFrame(rows), summary_dir / "single_endpoint_reference_from_workbooks.xlsx")
-    (summary_dir / "single_endpoint_reference_from_workbooks.json").write_text(
-        json.dumps(rows, ensure_ascii=False, indent=2, default=_json_default),
-        encoding="utf-8",
-    )
-
-
-def load_single_endpoint_reference_from_result_workbooks(
-    reference_root: Path | None = None,
-    output_root: Path = OUTPUT_ROOT,
-    disabled: bool = False,
-) -> dict[str, dict[str, Any]]:
-    """External reporting only; never used in internal profile selection."""
-    if disabled:
-        print("[MT-ABC][Single endpoint workbook reference warning] disabled by CLI.", flush=True)
-        refs = {
-            ep: _nan_single_endpoint_reference(ep, "disabled", "disabled_by_cli")
-            for ep in ENDPOINTS
-        }
-        write_single_endpoint_reference_summary(refs, output_root)
-        return refs
-    root = Path(reference_root) if reference_root else DEFAULT_SINGLE_ENDPOINT_REFERENCE_ROOT
-    refs: dict[str, dict[str, Any]] = {}
-    for endpoint in ENDPOINTS:
-        target_id = ENDPOINT_IDS[endpoint]
-        path = root / target_id / "result.xlsx"
-        try:
-            parsed = parse_single_endpoint_result_workbook(path, endpoint)
-            refs[endpoint] = parsed
-            if parsed.get("single_endpoint_reference_status") == "loaded":
-                print(f"[MT-ABC][Single endpoint workbook reference] loaded {endpoint} from {path}", flush=True)
-                print(
-                    f"[MT-ABC][Single endpoint workbook reference] {endpoint} "
-                    f"ABC_external={legacy.to_float(parsed.get('single_endpoint_ABC_external')):.6f} "
-                    f"reference_top10_cox_external={legacy.to_float(parsed.get('single_endpoint_reference_top10_cox_external')):.6f}",
-                    flush=True,
-                )
-            else:
-                print(
-                    f"[MT-ABC][Single endpoint workbook reference warning] {endpoint} failed: "
-                    f"{parsed.get('parse_warnings')}",
-                    flush=True,
-                )
-        except Exception as exc:
-            refs[endpoint] = _nan_single_endpoint_reference(endpoint, str(path.resolve()), f"parse_exception:{exc}")
-            print(f"[MT-ABC][Single endpoint workbook reference warning] {endpoint} failed: {exc}", flush=True)
-    write_single_endpoint_reference_summary(refs, output_root)
-    return refs
-
-
-def load_single_endpoint_reference(
-    profile_name: str | None = None,
-    reference_root: Path | None = None,
-    output_root: Path = OUTPUT_ROOT,
-    disabled: bool = False,
-) -> dict[str, dict[str, Any]]:
-    """External reporting only; load references from final result workbooks."""
-    _ = profile_name
-    return load_single_endpoint_reference_from_result_workbooks(reference_root, output_root, disabled)
-
-
-def write_final_external_benchmark_outputs(
-    external_rows: list[dict[str, Any]],
-    single_endpoint_refs: dict[str, dict[str, Any]],
-    output_root: Path,
-) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Write descriptive final external benchmark files; never used for selection."""
-    by_endpoint = {str(r.get("target_name")): r for r in external_rows}
-    benchmark_rows: list[dict[str, Any]] = []
-    for endpoint in ENDPOINTS:
-        row = by_endpoint.get(endpoint, {})
-        ref = single_endpoint_refs.get(endpoint, _nan_single_endpoint_reference(endpoint))
-        multitarget = legacy.to_float(row.get("ABC_external_cindex", row.get("multitarget_ABC_external")))
-        single_abc = legacy.to_float(ref.get("single_endpoint_ABC_external"))
-        ref_cox = legacy.to_float(ref.get("single_endpoint_reference_top10_cox_external"))
-        is_event4 = endpoint == "later_icu_same_hadm"
-        benchmark_rows.append({
-            "target_id": ENDPOINT_IDS[endpoint],
-            "target_name": endpoint,
-            "is_event4": is_event4,
-            "multitarget_ABC_external": multitarget,
-            "single_endpoint_ABC_external": single_abc,
-            "single_endpoint_reference_top10_cox_external": ref_cox,
-            "delta_multitarget_vs_single_endpoint_ABC": multitarget - single_abc,
-            "delta_multitarget_vs_reference_top10_cox": multitarget - ref_cox,
-            "above_single_endpoint_ABC_external": bool(math.isfinite(multitarget) and math.isfinite(single_abc) and multitarget > single_abc),
-            "above_reference_top10_cox_external": bool(math.isfinite(multitarget) and math.isfinite(ref_cox) and multitarget > ref_cox),
-            "single_endpoint_reference_source": ref.get("single_endpoint_reference_source"),
-            "single_endpoint_reference_status": ref.get("single_endpoint_reference_status"),
-            "multitarget_result_json_path": row.get("result_json_path", row.get("final_external_result_json_path", "")),
-            "status": row.get("status", "missing_multitarget_external"),
-            "errors": row.get("error_message", ""),
-        })
-
-    valid_multi = [r for r in benchmark_rows if math.isfinite(legacy.to_float(r.get("multitarget_ABC_external")))]
-    valid_single = [r for r in benchmark_rows if math.isfinite(legacy.to_float(r.get("single_endpoint_ABC_external")))]
-    valid_cox = [r for r in benchmark_rows if math.isfinite(legacy.to_float(r.get("single_endpoint_reference_top10_cox_external")))]
-    n_above_single = sum(bool(r.get("above_single_endpoint_ABC_external")) for r in benchmark_rows)
-    n_above_cox = sum(bool(r.get("above_reference_top10_cox_external")) for r in benchmark_rows)
-    event4 = next((r for r in benchmark_rows if r.get("target_name") == "later_icu_same_hadm"), {})
-
-    def finite_delta_rows(key: str) -> list[dict[str, Any]]:
-        return [r for r in benchmark_rows if math.isfinite(legacy.to_float(r.get(key)))]
-
-    def mean_delta(key: str) -> float:
-        vals = [legacy.to_float(r.get(key)) for r in finite_delta_rows(key)]
-        return float(np.mean(vals)) if vals else math.nan
-
-    def min_delta(key: str) -> float:
-        vals = [legacy.to_float(r.get(key)) for r in finite_delta_rows(key)]
-        return float(np.min(vals)) if vals else math.nan
-
-    def max_delta(key: str) -> float:
-        vals = [legacy.to_float(r.get(key)) for r in finite_delta_rows(key)]
-        return float(np.max(vals)) if vals else math.nan
-
-    def endpoint_for_extreme(key: str, choose_min: bool) -> str:
-        rows = finite_delta_rows(key)
-        if not rows:
-            return ""
-        fn = min if choose_min else max
-        chosen = fn(rows, key=lambda r: legacy.to_float(r.get(key)))
-        return str(chosen.get("target_name", ""))
-
-    report_summary = {
-        "n_endpoints_total": 6,
-        "n_endpoints_with_valid_multitarget_external": len(valid_multi),
-        "n_endpoints_with_valid_single_reference": len(valid_single),
-        "n_endpoints_with_valid_reference_top10_cox": len(valid_cox),
-        "n_above_single_endpoint_ABC_external": n_above_single,
-        "n_above_reference_top10_cox_external": n_above_cox,
-        "mean_delta_multitarget_vs_single_endpoint_ABC": mean_delta("delta_multitarget_vs_single_endpoint_ABC"),
-        "min_delta_multitarget_vs_single_endpoint_ABC": min_delta("delta_multitarget_vs_single_endpoint_ABC"),
-        "max_delta_multitarget_vs_single_endpoint_ABC": max_delta("delta_multitarget_vs_single_endpoint_ABC"),
-        "worst_delta_vs_single_endpoint": endpoint_for_extreme("delta_multitarget_vs_single_endpoint_ABC", choose_min=True),
-        "best_delta_vs_single_endpoint": endpoint_for_extreme("delta_multitarget_vs_single_endpoint_ABC", choose_min=False),
-        "mean_delta_multitarget_vs_reference_top10_cox": mean_delta("delta_multitarget_vs_reference_top10_cox"),
-        "min_delta_multitarget_vs_reference_top10_cox": min_delta("delta_multitarget_vs_reference_top10_cox"),
-        "max_delta_multitarget_vs_reference_top10_cox": max_delta("delta_multitarget_vs_reference_top10_cox"),
-        "worst_delta_vs_reference_top10_cox_endpoint": endpoint_for_extreme("delta_multitarget_vs_reference_top10_cox", choose_min=True),
-        "best_delta_vs_reference_top10_cox_endpoint": endpoint_for_extreme("delta_multitarget_vs_reference_top10_cox", choose_min=False),
-        "event4_multitarget_ABC_external": event4.get("multitarget_ABC_external"),
-        "event4_single_endpoint_ABC_external": event4.get("single_endpoint_ABC_external"),
-        "event4_reference_top10_cox_external": event4.get("single_endpoint_reference_top10_cox_external"),
-        "event4_delta_vs_single_endpoint_ABC": event4.get("delta_multitarget_vs_single_endpoint_ABC"),
-        "event4_delta_vs_reference_top10_cox": event4.get("delta_multitarget_vs_reference_top10_cox"),
-        "external_metric_source_note": "These benchmark indicators are descriptive reporting metrics computed only after final external validation. They are not used for internal model/profile/parameter selection.",
-    }
-    summary_dir = Path(output_root) / "summaries"
-    summary_dir.mkdir(parents=True, exist_ok=True)
-    safe_to_excel(pd.DataFrame(benchmark_rows), summary_dir / "final_external_benchmark_by_endpoint.xlsx")
-    (summary_dir / "final_external_benchmark_by_endpoint.json").write_text(
-        json.dumps(benchmark_rows, ensure_ascii=False, indent=2, default=_json_default),
-        encoding="utf-8",
-    )
-    safe_to_excel(pd.DataFrame([report_summary]), summary_dir / "final_external_performance_summary.xlsx")
-    (summary_dir / "final_external_performance_summary.json").write_text(
-        json.dumps(report_summary, ensure_ascii=False, indent=2, default=_json_default),
-        encoding="utf-8",
-    )
-    print(f"[MT-ABC][Final external performance] n_above_single={n_above_single}/6", flush=True)
-    print(f"[MT-ABC][Final external performance] n_above_reference_top10_cox={n_above_cox}/6", flush=True)
-    print(
-        f"[MT-ABC][Final external performance] mean_delta_vs_single="
-        f"{legacy.to_float(report_summary.get('mean_delta_multitarget_vs_single_endpoint_ABC')):.4f}",
-        flush=True,
-    )
-    print(
-        f"[MT-ABC][Final external performance] min_delta_vs_single="
-        f"{legacy.to_float(report_summary.get('min_delta_multitarget_vs_single_endpoint_ABC')):.4f}",
-        flush=True,
-    )
-    print(
-        f"[MT-ABC][Final external performance] event4_delta_vs_single="
-        f"{legacy.to_float(report_summary.get('event4_delta_vs_single_endpoint_ABC')):.4f}",
-        flush=True,
-    )
-    print(
-        f"[MT-ABC][Final external performance] event4_delta_vs_reference_top10_cox="
-        f"{legacy.to_float(report_summary.get('event4_delta_vs_reference_top10_cox')):.4f}",
-        flush=True,
-    )
-    print("[MT-ABC][Final external performance] reporting_only=True", flush=True)
-    return benchmark_rows, report_summary
-
-
 def complexity_from_row(row: dict[str, Any]) -> float:
     """Compute a simple linear complexity penalty from parsed endpoint outputs."""
     result_path = Path(row.get("result_json_path") or "")
@@ -3581,8 +3193,6 @@ class MultiTargetABCCompetitionRunner:
         random_seed: int = 20260523,
         timeout: int = 24 * 60 * 60,
         force: bool = False,
-        single_endpoint_reference_root: Path | None = None,
-        disable_single_endpoint_workbook_reference: bool = False,
         profile_override_json: Path | None = None,
         trial_id: str | None = None,
         notebook_template: Path | None = None,
@@ -3593,8 +3203,6 @@ class MultiTargetABCCompetitionRunner:
         self.random_seed = int(random_seed)
         self.timeout = int(timeout)
         self.force = bool(force)
-        self.single_endpoint_reference_root = Path(single_endpoint_reference_root) if single_endpoint_reference_root else DEFAULT_SINGLE_ENDPOINT_REFERENCE_ROOT
-        self.disable_single_endpoint_workbook_reference = bool(disable_single_endpoint_workbook_reference)
         self.profile_override_json = Path(profile_override_json) if profile_override_json else None
         self.trial_id = str(trial_id or "")
         self.notebook_template = Path(notebook_template) if notebook_template else None
@@ -4581,8 +4189,6 @@ class MultiTargetABCCompetitionRunner:
                 random_seed=self.random_seed,
                 timeout=self.timeout,
                 force=True,
-                single_endpoint_reference_root=self.single_endpoint_reference_root,
-                disable_single_endpoint_workbook_reference=self.disable_single_endpoint_workbook_reference,
                 profile_override_json=replay_config,
                 trial_id=(self.trial_id + "_exclusive_replay"),
                 notebook_template=self.notebook_template,
@@ -5119,8 +4725,6 @@ class MultiTargetABCCompetitionRunner:
             "score_weights": SCORE_WEIGHTS,
             "baseline_file_path": next((v.get("baseline_file_path") for v in self.baseline_by_endpoint.values() if v.get("baseline_file_path")), ""),
             "single_endpoint_reference_source": next((v.get("single_endpoint_reference_source") for v in self.single_endpoint_reference_by_endpoint.values() if v.get("single_endpoint_reference_source")), ""),
-            "single_endpoint_workbook_reference_root": str(self.single_endpoint_reference_root),
-            "single_endpoint_workbook_reference_disabled": self.disable_single_endpoint_workbook_reference,
             "notebook_cell_structure_version": "relation_aware_multitarget_abc_v2",
             "external_used_for_selection": False,
             "selection_rule": "profile_score uses only eICU internal CV metrics; MIMIC external is final validation only.",
@@ -5174,8 +4778,6 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--skip-final-external", action="store_true")
     p.add_argument("--external-only-from-locked", action="store_true")
     p.add_argument("--sanitize-internal-external-fields", action="store_true")
-    p.add_argument("--single-endpoint-reference-root", default=str(DEFAULT_SINGLE_ENDPOINT_REFERENCE_ROOT))
-    p.add_argument("--disable-single-endpoint-workbook-reference", action="store_true")
     p.add_argument("--profile-override-json", default=None)
     p.add_argument("--trial-id", default=None)
     p.add_argument("--notebook-template", default=None)
@@ -5185,8 +4787,6 @@ def main(argv: list[str] | None = None) -> int:
         random_seed=args.random_seed,
         timeout=args.timeout,
         force=args.force,
-        single_endpoint_reference_root=Path(args.single_endpoint_reference_root),
-        disable_single_endpoint_workbook_reference=args.disable_single_endpoint_workbook_reference,
         profile_override_json=(
             Path(args.profile_override_json) if args.profile_override_json else None
         ),
