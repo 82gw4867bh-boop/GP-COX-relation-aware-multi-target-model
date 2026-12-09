@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import ast
 import hashlib
 import json
 import math
@@ -20,11 +19,9 @@ from sklearn.model_selection import StratifiedKFold
 import frozen_endpoint_evaluator as frozen_eval
 
 
-ID_COLUMNS = {"subject_id", "hadm_id", "stay_id"}
 TIME_COLUMN = "time"
 EVENT_COLUMN = "event"
 FORBIDDEN_FILE_MARKERS = ("mimic", "external")
-PRIMITIVE_NAMES = {"add", "sub", "mul", "safe_div", "safe_log", "safe_sqrt", "clip"}
 ELIGIBLE_PREDICTORS = Path(__file__).resolve().parents[2] / "config" / "eligible_predictors.json"
 
 
@@ -88,67 +85,6 @@ def extract_variables(expr: str, eligible: set[str]) -> list[str]:
         if pattern.search(text):
             found.append(name)
     return sorted(set(found))
-
-
-def split_args(text: str) -> list[str]:
-    out: list[str] = []
-    depth = 0
-    start = 0
-    for i, ch in enumerate(text):
-        if ch == "(":
-            depth += 1
-        elif ch == ")":
-            depth -= 1
-        elif ch == "," and depth == 0:
-            out.append(text[start:i].strip())
-            start = i + 1
-    out.append(text[start:].strip())
-    return out
-
-
-def eval_gp_expr(expr: str, df: pd.DataFrame) -> pd.Series:
-    text = str(expr).strip()
-    if text in df.columns:
-        return pd.to_numeric(df[text], errors="coerce").fillna(0.0)
-    try:
-        return pd.Series(float(text), index=df.index)
-    except Exception:
-        pass
-    match = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\((.*)\)$", text)
-    if not match:
-        raise ValueError(f"unsupported GP expression: {expr}")
-    name, arg_text = match.group(1), match.group(2)
-    args = [eval_gp_expr(x, df) for x in split_args(arg_text)]
-    if name == "add":
-        return args[0] + args[1]
-    if name == "sub":
-        return args[0] - args[1]
-    if name == "mul":
-        return args[0] * args[1]
-    if name == "safe_div":
-        denom = args[1].replace(0, np.nan)
-        return (args[0] / denom).replace([np.inf, -np.inf], np.nan).fillna(0.0)
-    if name == "safe_log":
-        return np.log1p(np.abs(args[0]))
-    if name == "safe_sqrt":
-        return np.sqrt(np.abs(args[0]))
-    if name == "clip":
-        return args[0].clip(-10.0, 10.0)
-    raise ValueError(f"unsupported GP primitive: {name}")
-
-
-def eval_phasec_rule(expr: str, used_variables: list[str], df: pd.DataFrame) -> pd.Series:
-    text = str(expr or "")
-    if text.startswith("AND("):
-        cols = split_args(text[4:-1])
-        vals = [(pd.to_numeric(df[c], errors="coerce").fillna(0) > 0).astype(int) for c in cols]
-        out = vals[0]
-        for val in vals[1:]:
-            out = out & val
-        return out.astype(float)
-    if used_variables:
-        return pd.to_numeric(df[used_variables[0]], errors="coerce").fillna(0.0)
-    raise ValueError(f"unsupported PhaseC rule: {expr}")
 
 
 def safe_float(value: Any, default: float = 0.0) -> float:
@@ -347,36 +283,6 @@ def build_candidates(cfg: dict[str, Any], knowledge: dict[str, dict[str, Any]]) 
     return candidates
 
 
-def make_feature(df: pd.DataFrame, cand: Candidate) -> pd.Series:
-    if cand.candidate_type == "phaseA_gp":
-        return eval_gp_expr(cand.expression_or_rule, df)
-    return eval_phasec_rule(cand.expression_or_rule, cand.used_variables, df)
-
-
-def add_baseline_features(df: pd.DataFrame, payload: dict[str, Any]) -> tuple[pd.DataFrame, list[str]]:
-    work = df.copy()
-    features = [str(x) for x in (payload.get("gp_input_vars") or payload.get("phaseA_gp_input_vars") or []) if str(x) in work.columns]
-    for i, rec in enumerate(phasea_records(payload)):
-        expr = str(rec.get("expression", ""))
-        col = f"BASE_PHASEA_{i}"
-        try:
-            work[col] = eval_gp_expr(expr, work)
-            features.append(col)
-        except Exception:
-            continue
-    for i, rec in enumerate(phasec_records(payload)):
-        expr = str(rec.get("expr") or rec.get("name") or "")
-        used = [str(x) for x in (rec.get("leaf_terms") or rec.get("main_effects") or [])]
-        if all(x in work.columns for x in used):
-            col = f"BASE_PHASEC_{i}"
-            try:
-                work[col] = eval_phasec_rule(expr, used, work)
-                features.append(col)
-            except Exception:
-                continue
-    return work, list(dict.fromkeys(features))
-
-
 def clean_model_frame(df: pd.DataFrame, features: list[str]) -> pd.DataFrame:
     cols = [TIME_COLUMN, EVENT_COLUMN] + [c for c in features if c in df.columns]
     out = df[cols].copy()
@@ -455,32 +361,6 @@ def prepare_target_frames(cfg: dict[str, Any], knowledge: dict[str, dict[str, An
     return frames
 
 
-def cox_external_cindex(train_df: pd.DataFrame, test_df: pd.DataFrame, features: list[str]) -> tuple[float | None, str]:
-    train = clean_model_frame(train_df, features)
-    kept = [c for c in train.columns if c not in {TIME_COLUMN, EVENT_COLUMN}]
-    if len(train) < 40 or train[EVENT_COLUMN].nunique() < 2 or not kept:
-        return None, "insufficient_train_data"
-    test = test_df[[TIME_COLUMN, EVENT_COLUMN] + [c for c in kept if c in test_df.columns]].copy()
-    for col in [TIME_COLUMN, EVENT_COLUMN] + kept:
-        if col not in test.columns:
-            test[col] = np.nan
-        test[col] = pd.to_numeric(test[col], errors="coerce")
-    for col in kept:
-        med = train[col].median()
-        fill = 0.0 if pd.isna(med) else med
-        test[col] = test[col].replace([np.inf, -np.inf], np.nan).fillna(fill)
-    test = test.dropna(subset=[TIME_COLUMN, EVENT_COLUMN])
-    if len(test) < 10 or test[EVENT_COLUMN].nunique() < 2:
-        return None, "insufficient_test_data"
-    try:
-        cph = CoxPHFitter(penalizer=0.01)
-        cph.fit(train[[TIME_COLUMN, EVENT_COLUMN] + kept], duration_col=TIME_COLUMN, event_col=EVENT_COLUMN, show_progress=False)
-        risk = cph.predict_partial_hazard(test[[TIME_COLUMN, EVENT_COLUMN] + kept])
-        return float(concordance_index(test[TIME_COLUMN], -risk, test[EVENT_COLUMN])), "ok"
-    except Exception as exc:
-        return None, f"cox_failed:{exc}"
-
-
 def cox_failure_handling_self_check() -> dict[str, Any]:
     n = 80
     df = pd.DataFrame({
@@ -505,26 +385,6 @@ def cox_failure_handling_self_check() -> dict[str, Any]:
         "fold_cindex": folds,
         "passed": status == "cox_failed" and failure_count > 0,
     }
-
-
-def apply_transfer_features(df: pd.DataFrame, accepted: list[Candidate]) -> tuple[pd.DataFrame, list[str], list[dict[str, Any]]]:
-    out = df.copy()
-    cols: list[str] = []
-    records: list[dict[str, Any]] = []
-    for cand in accepted:
-        col = "FINAL_TRANSFER_" + re.sub(r"[^A-Za-z0-9_]+", "_", cand.candidate_id)[:110]
-        out[col] = make_feature(out, cand)
-        cols.append(col)
-        records.append({
-            "candidate_id": cand.candidate_id,
-            "source_endpoint": cand.source_endpoint,
-            "target_endpoint": cand.target_endpoint,
-            "candidate_type": cand.candidate_type,
-            "expression_or_rule": cand.expression_or_rule,
-            "used_variables": cand.used_variables,
-            "input_scope": cand.input_scope,
-        })
-    return out, cols, records
 
 
 def reference_metric(payload: dict[str, Any], key: str) -> float | None:

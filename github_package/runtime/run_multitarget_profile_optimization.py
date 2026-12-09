@@ -1,16 +1,7 @@
 from __future__ import annotations
 
 
-import argparse
-
-
 import ast
-
-
-import copy
-
-
-import hashlib
 
 
 import json
@@ -20,9 +11,6 @@ import math
 
 
 import os
-
-
-import random
 
 
 import re
@@ -58,40 +46,10 @@ TRAIN_SOURCE = "eicu"
 EXTERNAL_SOURCE = "mimic"
 
 
-OPTIMIZATION_MODE = "profile_competition"
-
-
-TR_PROFILE_TRANSFER = 0.30
-
-
 WORKDIR = Path(__file__).resolve().parent
 
 
-PROJECT_ROOT = WORKDIR.parent
-
-
 NOTEBOOK_FILE = WORKDIR / "newcox_route1_phaseB_phaseC_profile_style_aligned.ipynb"
-
-
-OUTPUT_ROOT = WORKDIR / "outputs" / "profile_optimization_outputs"
-
-
-PROFILES_DIR = OUTPUT_ROOT / "profiles"
-
-
-FINAL_DIR = OUTPUT_ROOT / "selected_profile_final_external"
-
-
-SUMMARY_DIR = OUTPUT_ROOT / "summaries"
-
-
-DEFAULT_TIMEOUT_SECONDS = 24 * 60 * 60
-
-
-SCORE_MODE = "original"
-
-
-TARGETS = [('event_1_death_hospice', 'death_hospice'), ('event_2_institutional_nonhome', 'institutional_nonhome'), ('event_3_icu_los_gt7d', 'icu_los_gt7d'), ('event_5_home', 'home')]
 
 
 PATH_VARIABLES = [
@@ -745,8 +703,3 @@ def build_long_row(profile_meta: dict[str, Any], target: dict[str, Any], status:
     if row["status"] == "success" and not metrics:
         row["status"] = "parsed_failed"
     return row
-
-
-def build_profiles(profile_set="pilot"):
-    params = json.loads((WORKDIR.parent / "config/single_target_G_defaults.json").read_text())
-    return [{"profile_id": 704, "profile_name": "hcoxfix_trial010_forceB_softC", "params": params}]

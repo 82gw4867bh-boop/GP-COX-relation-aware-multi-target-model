@@ -65,12 +65,9 @@ def environment(output, seed):
             'MPLBACKEND':'Agg', 'PYTHONPATH':str(RUNTIME)+os.pathsep+os.environ.get('PYTHONPATH','')}
 
 def knowledge(source, output, phase_a, phase_c):
-    import build_knowledge_hcoxfix_trial010_from_single_gp as builder
-    builder.SOURCE_ROOT = source
-    builder.OUTPUT_ROOT = output
-    builder.ENDPOINTS = [(e['id'],e['name'],int(e['id'].split('_')[1])) for e in ENDPOINTS]
-    builder.PROFILE_PARAMS = parameters(phase_a, phase_c)
-    builder.main()
+    from build_knowledge_hcoxfix_trial010_from_single_gp import build_knowledge
+    endpoints = [(e['id'], e['name'], int(e['id'].split('_')[1])) for e in ENDPOINTS]
+    build_knowledge(source, output, endpoints, parameters(phase_a, phase_c))
 
 def parameters(phase_a, phase_c):
     values = json.loads((ROOT/'config/single_target_G_defaults.json').read_text())

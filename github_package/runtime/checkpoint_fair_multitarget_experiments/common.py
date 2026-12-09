@@ -31,13 +31,6 @@ G_KNOWLEDGE_ROOT = Path(
         str(ROOT / "knowledge_hcoxfix_trial010_forceB_softC"),
     )
 )
-AUTO_2G_KNOWLEDGE_ROOT = Path(
-    os.environ.get(
-        "MTGP_AUTO_2G_KNOWLEDGE_ROOT",
-        str(ROOT / "knowledge_hcoxfix_trial010_auto_2G"),
-    )
-)
-
 _DEFAULT_ENDPOINT_NAMES = {
     "death_hospice": "event_1_death_hospice",
     "institutional_nonhome": "event_2_institutional_nonhome",

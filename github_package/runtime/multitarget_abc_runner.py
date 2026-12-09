@@ -8,7 +8,6 @@ import math
 import os
 import re
 import shutil
-import time
 import traceback
 from collections import Counter
 from datetime import datetime
@@ -37,7 +36,6 @@ from endpoint_relation_config import (
 )
 from phaseC_relation_transfer import (
     aggregate_phaseC_rule_pool,
-    collect_phaseC_rule_pool,
     evaluate_transferred_phaseC_rule_in_target,
     get_transferable_phaseC_rules,
 )
@@ -49,8 +47,6 @@ WORKDIR = Path(
     os.environ.get("MTGP_DATA_DIR", str(Path(__file__).resolve().parent))
 )
 OUTPUT_ROOT = WORKDIR / "relation_aware_multitarget_outputs"
-SUMMARY_DIR = OUTPUT_ROOT / "summaries"
-SELECTED_DIR = OUTPUT_ROOT / "selected_profile"
 LOCKED_STRUCTURE_DIRNAME = "locked_structures"
 LOCKED_STRUCTURE_MANIFEST_NAME = "locked_structure_manifest.json"
 LOCKED_EXTERNAL_VALIDATION_DIRNAME = "locked_structure_external_validation"
@@ -699,19 +695,6 @@ def _structure_only_record(record: dict[str, Any]) -> dict[str, Any]:
         if str(key).lower() not in LOCKED_FITTED_VALUE_KEYS
         and not str(key).lower().endswith("_coefficient")
     }
-
-
-def _dedupe_structure_records(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    out = []
-    seen = set()
-    for raw in rows:
-        row = _structure_only_record(raw)
-        key = json.dumps(row, ensure_ascii=False, sort_keys=True, default=_json_default)
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append(row)
-    return out
 
 
 def _compact_locked_records(
@@ -2023,23 +2006,6 @@ def discover_targets() -> list[dict[str, Any]]:
     return out
 
 
-def parse_result_metrics(path: Path) -> tuple[dict[str, Any], list[str]]:
-    """Parse metrics from the existing notebook result schema."""
-    return legacy.parse_result_json(path)
-
-
-def parse_result_full(path: Path) -> dict[str, Any]:
-    """Load result JSON and normalize missing final_selected fields."""
-    data = load_result_json(path)
-    for key in ["phasec_final_selected_candidates", "phasec_stgp_and_final_selected_candidates"]:
-        rows = data.get(key)
-        if isinstance(rows, list):
-            for row in rows:
-                if isinstance(row, dict) and ("selected" not in row or row.get("selected") is False):
-                    row["final_selected"] = True
-    return data
-
-
 EXTERNAL_METRIC_FIELDS = [
     "A_external_cindex",
     "AB_external_cindex",
@@ -2195,35 +2161,6 @@ def _candidate_records_from_result(data: dict[str, Any]) -> list[dict[str, Any]]
     return records
 
 
-def phaseC_result_key_counts(data: dict[str, Any]) -> dict[str, int]:
-    """Count raw Phase C candidate sources in a result JSON for seed-pass logging."""
-    keys = [
-        "phasec_stgp_and_final_selected_candidates",
-        "phasec_final_selected_candidates",
-        "phaseC_selected_candidates",
-        "phasec_stgp_and_selected_candidates_by_fold",
-        "phasec_selected_candidates_by_fold",
-        "phasec_stgp_and_rule_universe_feasible",
-        "phasec_stgp_and_candidate_pool",
-        "phaseC_candidate_pool",
-        "phasec_all_candidates",
-        "phasec_evaluated_candidates",
-    ]
-    counts = {}
-    for key in keys:
-        rows = data.get(key)
-        if isinstance(rows, str):
-            try:
-                rows = json.loads(rows)
-            except Exception:
-                rows = [rows] if rows else []
-        counts[key] = len(rows) if isinstance(rows, list) else (1 if isinstance(rows, dict) else 0)
-    counts["final_selected_total"] = sum(counts[k] for k in keys[:3])
-    counts["fold_selected_total"] = sum(counts[k] for k in keys[3:5])
-    counts["feasible_or_pool_total"] = sum(counts[k] for k in keys[5:])
-    return counts
-
-
 def update_phaseC_transfer_log_after_target_run(
     phaseC_log: list[dict[str, Any]],
     result_json_path: Path,
@@ -2303,18 +2240,6 @@ def update_phaseC_transfer_log_after_target_run(
             "selected_source": selected_source,
         })
     return phaseC_log
-
-
-def sanitize_existing_internal_outputs(output_root: Path) -> int:
-    """Sanitize already-created internal result JSON files under profiles/."""
-    root = Path(output_root) / "profiles"
-    if not root.exists():
-        return 0
-    n = 0
-    for path in root.rglob("result.json"):
-        sanitize_internal_placeholder_external_metrics(path)
-        n += 1
-    return n
 
 
 def complexity_from_row(row: dict[str, Any]) -> float:
@@ -2401,10 +2326,6 @@ def match_transferred_trees_to_final_gp(transferred_trees: list[dict[str, Any]],
             "final_cox_coefficient": rank_coef[1] if rank_coef else None,
         })
     return out
-
-
-def sigmoid(x: np.ndarray) -> np.ndarray:
-    return 1.0 / (1.0 + np.exp(-np.clip(x, -30, 30)))
 
 
 def _empirical_percentile(values: np.ndarray) -> np.ndarray:
@@ -3340,46 +3261,9 @@ class MultiTargetABCCompetitionRunner:
         return mat
 
     def profiles(self, profile_set: str, only_profile: str | None = None) -> list[dict[str, Any]]:
-        if profile_set == "fixed_exchange":
-            base_profile = str(
-                self.profile_override_payload.get("base_profile")
-                or "profile_007_high_mutation"
-            )
-            base = next(
-                (p for p in legacy.build_profiles("full") if p["profile_name"] == base_profile),
-                None,
-            )
-            if base is None:
-                raise ValueError(f"Unknown base profile: {base_profile}")
-            params = dict(base["params"])
-            params.update(self.multitarget_params)
-            k_profile = params.pop("PHASEC_K_PROFILE", None)
-            if k_profile is not None:
-                k_values = {
-                    "k_0_1_2": [0, 1, 2],
-                    "k_0_1_2_3": [0, 1, 2, 3],
-                    "k_1_2_3": [1, 2, 3],
-                    "k_0_1_2_3_4": [0, 1, 2, 3, 4],
-                }.get(str(k_profile))
-                if k_values is None:
-                    raise ValueError(f"Unknown PHASEC_K_PROFILE: {k_profile}")
-                params["PHASEC_K_VALUES"] = k_values
-            profile_name = only_profile or (
-                f"fixed_{self.trial_id}" if self.trial_id else "fixed_exchange"
-            )
-            profiles = [{
-                "profile_id": int(base["profile_id"]),
-                "profile_name": profile_name,
-                "seed_profile_name": base_profile,
-                "params": params,
-            }]
-        else:
-            profiles = legacy.build_profiles(profile_set)
-        if only_profile:
-            profiles = [p for p in profiles if p["profile_name"] == only_profile]
-        return profiles
+        raise RuntimeError("Run checkpoint exchanges through run_pipeline.py exchange.")
 
-    def run(self, profile_set: str = "pilot", only_profile: str | None = None, only_ablation: str | None = None, skip_final_external: bool = False) -> dict[str, Any]:
+    def run(self, profile_set: str = "fixed_exchange", only_profile: str | None = None, only_ablation: str | None = None, skip_final_external: bool = False) -> dict[str, Any]:
         started = now_iso()
         targets = discover_targets()
         profiles = self.profiles(profile_set, only_profile)
@@ -4530,7 +4414,7 @@ class MultiTargetABCCompetitionRunner:
         ablation_df = profile_df.groupby("ablation", as_index=False).agg(best_profile_score=("profile_score", "max"), mean_profile_score=("profile_score", "mean"), n_profiles=("profile_name", "nunique")) if len(profile_df) else pd.DataFrame()
         return long_df, profile_df, conflict_df, ablation_df
 
-    def run_external_only_from_locked(self, profile_set: str = "pilot", only_profile: str | None = None, only_ablation: str | None = None) -> dict[str, Any]:
+    def run_external_only_from_locked(self, profile_set: str = "fixed_exchange", only_profile: str | None = None, only_ablation: str | None = None) -> dict[str, Any]:
         """Run Cell 5 from the immutable Cell 4 structure manifest."""
         started = now_iso()
         manifest_path = (
@@ -4766,8 +4650,8 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Relation-aware multitarget GP-Cox ABC runner")
     p.add_argument(
         "--profile-set",
-        choices=["pilot", "full", "b_sensitive", "fixed_exchange"],
-        default="pilot",
+        choices=["fixed_exchange"],
+        default="fixed_exchange",
     )
     p.add_argument("--only-profile", default=None)
     p.add_argument("--only-ablation", choices=list(ABLATIONS), default=None)
@@ -4777,7 +4661,6 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--force", action="store_true")
     p.add_argument("--skip-final-external", action="store_true")
     p.add_argument("--external-only-from-locked", action="store_true")
-    p.add_argument("--sanitize-internal-external-fields", action="store_true")
     p.add_argument("--profile-override-json", default=None)
     p.add_argument("--trial-id", default=None)
     p.add_argument("--notebook-template", default=None)
@@ -4796,10 +4679,6 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     try:
-        if args.sanitize_internal_external_fields:
-            n = sanitize_existing_internal_outputs(Path(args.output_root))
-            print(f"Sanitized internal placeholder external metrics in {n} result.json files.")
-            return 0
         if args.external_only_from_locked:
             result = runner.run_external_only_from_locked(args.profile_set, args.only_profile, args.only_ablation)
             print(json.dumps(result, ensure_ascii=False, indent=2, default=_json_default))

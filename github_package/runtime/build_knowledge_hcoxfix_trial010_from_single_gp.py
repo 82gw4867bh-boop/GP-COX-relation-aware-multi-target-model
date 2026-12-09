@@ -8,60 +8,9 @@ from typing import Any
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent
-SOURCE_ROOT = (
-    PROJECT_ROOT
-    / "single_endpoint_historical_cox_fixed_gp_trials_route1"
-    / "profiles"
-    / "hcoxfix_trial010_forceB_softC"
-    / "single_endpoint_knowledge_outputs"
-)
-OUTPUT_ROOT = PROJECT_ROOT / "knowledge_hcoxfix_trial010_forceB_softC"
 NOTEBOOK_NAME = "newcox_route1_phaseB_phaseC_profile_style_aligned.ipynb"
 PROFILE_NAME = "hcoxfix_trial010_forceB_softC"
 PROFILE_ID = 704
-
-ENDPOINTS = [('event_1_death_hospice', 'death_hospice', 1), ('event_2_institutional_nonhome', 'institutional_nonhome', 2), ('event_3_icu_los_gt7d', 'icu_los_gt7d', 3), ('event_5_home', 'home', 5)]
-
-PROFILE_PARAMS = {
-    "CX_PB_X": 0.70,
-    "MUT_PB_X": 0.10,
-    "COX_PENALIZER": 0.01,
-    "COX_L1_RATIO": 0.0,
-    "PHASEC_ELITE_SIZE": 3,
-    "PHASEC_CROSSOVER_RATE": 0.50,
-    "PHASEC_MUTATION_RATE": 0.30,
-    "PHASEC_RANDOM_INJECTION_RATE": 0.10,
-    "PHASEC_K_VALUES": [0, 1, 2, 3],
-    "PHASEC_MIN_MAIN_N": 20,
-    "PHASEC_MIN_MAIN_EVENTS": 4,
-    "PHASEC_MIN_INTER_N": 10,
-    "PHASEC_MIN_INTER_EVENTS": 3,
-    "TOP_K": 12,
-    "N_TREES": 4,
-    "POP_SIZE_X": 32,
-    "N_GEN_X": 12,
-    "MAX_TREE_HEIGHT_X": 3,
-    "COMPLEXITY_LAMBDA_X": 0.005,
-    "DUPLICATE_TERMINAL_LAMBDA_X": 0.002,
-    "PH_P_THRESHOLD": 0.20,
-    "PHASEC_POP_SIZE": 64,
-    "PHASEC_N_GEN": 20,
-    "PHASEC_HOF_SIZE": 20,
-    "PHASEC_COMPLEXITY_LAMBDA": 0.005,
-    "FINAL_PHASEB_GATE": False,
-    "PHASEB_MEAN_DELTA_MIN": -0.01,
-    "PHASEB_POSITIVE_FOLDS_MIN": 0,
-    "PHASEB_MIN_DELTA": -0.001,
-    "PHASEC_MEAN_DELTA_MIN": -0.001,
-    "PHASEC_POSITIVE_FOLDS_MIN": 1,
-    "PHASEB_SELECTION_MODE": "legacy_mean_delta_positive_folds_profile_style",
-    "PHASEC_SELECTION_MODE": "legacy_mean_delta_positive_folds_profile_style",
-    "PHASEC_K_PROFILE": "legacy_k_0_1_2_3",
-    "PHASEB_COMPLEXITY_LAMBDA": 0.0,
-    "TIMEBASIS_COMPLEXITY_LAMBDA": 0.0,
-    "PHASEC_SELECTION_COMPLEXITY_LAMBDA": 0.0,
-}
-
 
 def read_json(path: Path) -> dict[str, Any]:
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -109,8 +58,15 @@ def metric(summary: dict[str, Any], result: dict[str, Any], *keys: str) -> Any:
     return None
 
 
-def build_endpoint_package(target_id: str, target_name: str, endpoint_index: int) -> dict[str, Any]:
-    src_dir = SOURCE_ROOT / target_id
+def build_endpoint_package(
+    source_root: Path,
+    output_root: Path,
+    profile_params: dict[str, Any],
+    target_id: str,
+    target_name: str,
+    endpoint_index: int,
+) -> dict[str, Any]:
+    src_dir = source_root / target_id
     result_path = src_dir / "result.json"
     result = read_json(result_path)
     summary = summary_dict(result)
@@ -174,7 +130,7 @@ def build_endpoint_package(target_id: str, target_name: str, endpoint_index: int
 
     train_file = str((PROJECT_ROOT / f"{target_id}_eicu.xlsx").resolve())
     external_file = str((PROJECT_ROOT / f"{target_id}_mimic.xlsx").resolve())
-    output_dir = str((OUTPUT_ROOT / target_id).resolve())
+    output_dir = str((output_root / target_id).resolve())
     reference_internal = metric(
         summary,
         result,
@@ -218,7 +174,7 @@ def build_endpoint_package(target_id: str, target_name: str, endpoint_index: int
         "profile_params_source": "hcoxfix_trial010_forceB_softC_locked_result",
         "profile_params_override_applied": True,
         "profile_params_training_injection_verified": True,
-        "profile_params": PROFILE_PARAMS,
+        "profile_params": profile_params,
         "external_used_for_selection": False,
         "selection_data_source": "eICU_internal_CV_only",
         "external_data_role": "final_validation_only",
@@ -319,16 +275,23 @@ def build_endpoint_package(target_id: str, target_name: str, endpoint_index: int
     return package
 
 
-def main() -> int:
-    if not SOURCE_ROOT.exists():
-        raise FileNotFoundError(SOURCE_ROOT)
-    OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
+def build_knowledge(
+    source_root: Path,
+    output_root: Path,
+    endpoints: list[tuple[str, str, int]],
+    profile_params: dict[str, Any],
+) -> None:
+    if not source_root.exists():
+        raise FileNotFoundError(source_root)
+    output_root.mkdir(parents=True, exist_ok=True)
     cache_endpoints: dict[str, Any] = {}
-    for target_id, target_name, endpoint_index in ENDPOINTS:
-        dst_dir = OUTPUT_ROOT / target_id
+    for target_id, target_name, endpoint_index in endpoints:
+        dst_dir = output_root / target_id
         dst_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(SOURCE_ROOT / target_id / "result.json", dst_dir / "result.json")
-        package = build_endpoint_package(target_id, target_name, endpoint_index)
+        shutil.copy2(source_root / target_id / "result.json", dst_dir / "result.json")
+        package = build_endpoint_package(
+            source_root, output_root, profile_params, target_id, target_name, endpoint_index
+        )
         write_json(dst_dir / "single_endpoint_knowledge.json", package)
         write_json(dst_dir / "phaseA_knowledge.json", package["phaseA"])
         write_json(dst_dir / "phaseB_knowledge.json", package["phaseB"])
@@ -358,7 +321,7 @@ def main() -> int:
     cache = {
         "schema_version": "single_endpoint_knowledge_cache_v1",
         "generated_by": NOTEBOOK_NAME,
-        "output_root": str(OUTPUT_ROOT.resolve()),
+        "output_root": str(output_root.resolve()),
         "external_used_for_selection": False,
         "profile_name": PROFILE_NAME,
         "profile_id": PROFILE_ID,
@@ -367,13 +330,8 @@ def main() -> int:
         "profile_params_source": "hcoxfix_trial010_forceB_softC_locked_result",
         "profile_params_override_applied": True,
         "profile_params_training_injection_verified": True,
-        "profile_params": PROFILE_PARAMS,
+        "profile_params": profile_params,
         "endpoints": cache_endpoints,
     }
-    write_json(OUTPUT_ROOT / "single_endpoint_knowledge_cache.json", cache)
-    print(json.dumps({"output_root": str(OUTPUT_ROOT.resolve()), "endpoints": list(cache_endpoints)}, ensure_ascii=False, indent=2))
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+    write_json(output_root / "single_endpoint_knowledge_cache.json", cache)
+    print(json.dumps({"output_root": str(output_root.resolve()), "endpoints": list(cache_endpoints)}, ensure_ascii=False, indent=2))

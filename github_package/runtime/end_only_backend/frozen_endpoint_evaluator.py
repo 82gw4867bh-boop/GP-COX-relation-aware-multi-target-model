@@ -508,19 +508,3 @@ def cross_validated_prepared_states(
             failures += 1
             scores.append(0.5)
     return float(np.mean(scores)), scores, "cox_failed" if failures else "ok", failures
-
-
-def cross_validated_frozen_endpoint(
-    raw: pd.DataFrame,
-    payload: dict[str, Any],
-    extra_gp_expressions: list[str] | None = None,
-    extra_phasec_candidates: list[dict[str, Any]] | None = None,
-    folds: int = 4,
-    seed: int = 20260715,
-) -> tuple[float, list[float], str, int]:
-    states = prepare_frozen_cv_states(raw, payload, folds=folds, seed=seed)
-    return cross_validated_prepared_states(
-        states,
-        extra_gp_expressions=extra_gp_expressions,
-        extra_phasec_candidates=extra_phasec_candidates,
-    )

@@ -161,19 +161,3 @@ def build_transfer_matrix(endpoint_names: Sequence[str]) -> np.ndarray:
             mat[idx[b], idx[a]] = weight
     np.fill_diagonal(mat, 0.0)
     return mat
-
-
-def sample_transfer_task(task_idx: int, transfer_matrix: np.ndarray, rng=None) -> int:
-    """Sample a source endpoint index using relation weights, never returning task_idx."""
-    rng = np.random.default_rng(rng)
-    weights = np.asarray(transfer_matrix[task_idx], dtype=float).copy()
-    if task_idx < 0 or task_idx >= len(weights):
-        raise IndexError(f"task_idx out of range: {task_idx}")
-    weights[task_idx] = 0.0
-    candidates = np.array([i for i in range(len(weights)) if i != task_idx], dtype=int)
-    if not len(candidates):
-        raise ValueError("At least two endpoints are required for transfer sampling.")
-    cand_weights = weights[candidates]
-    if not np.isfinite(cand_weights).all() or cand_weights.sum() <= 0:
-        return int(rng.choice(candidates))
-    return int(rng.choice(candidates, p=cand_weights / cand_weights.sum()))

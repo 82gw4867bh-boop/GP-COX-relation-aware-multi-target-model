@@ -4,8 +4,6 @@ import json
 from pathlib import Path
 from typing import Any
 
-import pandas as pd
-
 import run_multitarget_profile_optimization as legacy
 
 
@@ -57,8 +55,3 @@ def load_result_json(path: Path) -> dict[str, Any]:
         return json.loads(Path(path).read_text(encoding="utf-8"))
     except Exception as exc:
         return {"status": "failed", "errors": [str(exc)]}
-
-
-def read_endpoint_frame(path: Path) -> pd.DataFrame:
-    """Read an endpoint Excel file for transfer-rule support checks."""
-    return pd.read_excel(path)

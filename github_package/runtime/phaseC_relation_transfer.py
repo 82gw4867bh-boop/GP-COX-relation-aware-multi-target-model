@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections import Counter
 from typing import Any, Sequence
 
 import numpy as np
@@ -12,61 +11,6 @@ import pandas as pd
 
 MIN_SUPPORT_N = 15
 MIN_SUPPORT_EVENTS = 5
-MIN_LOGLIK_IMPROVEMENT = 0.1
-MIN_CV_DELTA = 0.0
-
-PHASEC_CANDIDATE_KEYS = [
-    "phasec_stgp_and_final_selected_candidates",
-    "phasec_final_selected_candidates",
-    "phaseC_selected_candidates",
-    "phasec_stgp_and_selected_candidates_by_fold",
-    "phasec_selected_candidates_by_fold",
-    "phasec_stgp_and_rule_universe_feasible",
-    "phasec_stgp_and_candidate_pool",
-    "phaseC_candidate_pool",
-    "phasec_all_candidates",
-    "phasec_evaluated_candidates",
-]
-
-FINAL_SELECTED_KEYS = {
-    "phasec_stgp_and_final_selected_candidates",
-    "phasec_final_selected_candidates",
-    "phaseC_selected_candidates",
-}
-FOLD_SELECTED_KEYS = {
-    "phasec_stgp_and_selected_candidates_by_fold",
-    "phasec_selected_candidates_by_fold",
-}
-FEASIBLE_KEYS = {
-    "phasec_stgp_and_rule_universe_feasible",
-    "phasec_stgp_and_candidate_pool",
-    "phaseC_candidate_pool",
-    "phasec_all_candidates",
-    "phasec_evaluated_candidates",
-}
-
-
-def _as_records(value: Any) -> list[dict[str, Any]]:
-    if isinstance(value, list):
-        rows = []
-        for x in value:
-            if isinstance(x, dict):
-                rows.append(x)
-            elif isinstance(x, (list, tuple)):
-                rows.extend(_as_records(list(x)))
-            elif x is not None:
-                rows.append({"candidate_name": str(x), "expr": str(x)})
-        return rows
-    if isinstance(value, dict):
-        return [value]
-    if isinstance(value, str):
-        try:
-            return _as_records(json.loads(value))
-        except Exception:
-            return [{"candidate_name": value, "expr": value}] if value.strip() else []
-    return []
-
-
 def _parse_pair(obj: Any) -> tuple[str, str] | None:
     if isinstance(obj, (list, tuple)) and len(obj) >= 2:
         return str(obj[0]).strip(), str(obj[1]).strip()
@@ -94,90 +38,6 @@ def _to_float(value: Any, default: float = math.nan) -> float:
         return out if math.isfinite(out) else default
     except Exception:
         return default
-
-
-def _metric(row: dict[str, Any], names: Sequence[str]) -> float:
-    for name in names:
-        val = _to_float(row.get(name))
-        if math.isfinite(val):
-            return val
-    return math.nan
-
-
-def _dedupe_keep_order(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    seen = set()
-    out = []
-    for row in rows:
-        key = (
-            row.get("source_endpoint"),
-            tuple(row.get("interaction_pair") or []),
-            row.get("source_result_key"),
-        )
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append(row)
-    return out
-
-
-def collect_phaseC_rule_pool(
-    results_by_endpoint: dict[str, dict[str, Any]],
-    max_rules_per_endpoint: int = 100,
-    top_k_by_fitness: int = 30,
-    top_k_by_loglik: int = 30,
-    top_k_by_support_events: int = 30,
-    include_final_selected: bool = True,
-    include_selected_by_fold: bool = True,
-    include_feasible_universe: bool = True,
-) -> list[dict[str, Any]]:
-    """Collect broad Phase C rule candidates from eICU seed/main result JSONs."""
-    pool: list[dict[str, Any]] = []
-    for endpoint, result in results_by_endpoint.items():
-        endpoint_rows: list[dict[str, Any]] = []
-        source_key_counts: Counter[str] = Counter()
-        for key in PHASEC_CANDIDATE_KEYS:
-            if key in FINAL_SELECTED_KEYS and not include_final_selected:
-                continue
-            if key in FOLD_SELECTED_KEYS and not include_selected_by_fold:
-                continue
-            if key in FEASIBLE_KEYS and not include_feasible_universe:
-                continue
-            rows = _as_records(result.get(key))
-            source_key_counts[key] += len(rows)
-            for raw in rows:
-                cand = dict(raw)
-                pair = _pair_key(cand.get("interaction_pair") or cand.get("candidate_name") or cand.get("name") or cand.get("expr"))
-                if not pair:
-                    continue
-                expr = cand.get("candidate_name") or cand.get("name") or cand.get("expr") or f"AND::{pair[0]} AND {pair[1]}"
-                source_support_events = _metric(cand, ["support_inter_events", "inter_events", "source_support_events", "target_support_inter_events"])
-                endpoint_rows.append({
-                    "source_endpoint": endpoint,
-                    "operator": "AND",
-                    "interaction_pair": list(pair),
-                    "expr": str(expr),
-                    "source_result_key": key,
-                    "source_support_n": _metric(cand, ["support_inter_n", "inter_n", "source_support_n", "target_support_inter_n"]),
-                    "source_support_events": source_support_events,
-                    "source_fitness": _metric(cand, ["fitness", "maxFit", "hofFit", "source_fitness"]),
-                    "source_loglik_improvement": _metric(cand, ["train_loglik_improvement", "loglik_improvement", "source_loglik_improvement"]),
-                    "source_cv_cindex_delta": _metric(cand, ["cv_cindex_delta", "valid_cindex_delta", "target_cv_cindex_delta"]),
-                    "semantic_valid": cand.get("semantic_valid", True),
-                    "appeared_as_final_selected": key in FINAL_SELECTED_KEYS or bool(cand.get("final_selected", False)),
-                    "appeared_as_fold_selected": key in FOLD_SELECTED_KEYS or bool(cand.get("selected_by_fold", False)),
-                    "appeared_in_feasible_universe": key in FEASIBLE_KEYS,
-                    "raw_candidate": json.dumps(cand, ensure_ascii=False, default=str),
-                })
-        selected = [r for r in endpoint_rows if r["appeared_as_final_selected"]]
-        fold_selected = [r for r in endpoint_rows if r["appeared_as_fold_selected"]]
-        by_fit = sorted(endpoint_rows, key=lambda r: _to_float(r.get("source_fitness"), -1e9), reverse=True)[:top_k_by_fitness]
-        by_loglik = sorted(endpoint_rows, key=lambda r: _to_float(r.get("source_loglik_improvement"), -1e9), reverse=True)[:top_k_by_loglik]
-        by_events = sorted(endpoint_rows, key=lambda r: _to_float(r.get("source_support_events"), -1e9), reverse=True)[:top_k_by_support_events]
-        merged = _dedupe_keep_order((selected if include_final_selected else []) + (fold_selected if include_selected_by_fold else []) + by_fit + by_loglik + by_events)
-        for row in merged[:max_rules_per_endpoint]:
-            row["source_key_counts"] = json.dumps(dict(source_key_counts), ensure_ascii=False)
-            pool.append(row)
-    return pool
 
 
 def aggregate_phaseC_rule_pool(rule_pool: list[dict[str, Any]]) -> list[dict[str, Any]]:
