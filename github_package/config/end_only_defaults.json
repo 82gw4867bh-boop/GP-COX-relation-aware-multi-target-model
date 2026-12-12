@@ -1,8 +1,0 @@
-{
-  "min_relation_weight": 0.5,
-  "phaseA_top_k": 2,
-  "phaseC_top_k": 1,
-  "positive_folds_min": 2,
-  "worst_fold_drop_min": -0.03,
-  "max_total_accepted_transfers": 4
-}

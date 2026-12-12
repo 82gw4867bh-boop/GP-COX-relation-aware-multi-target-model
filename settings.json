@@ -1,0 +1,207 @@
+{
+  "matrices": {
+    "endpoint_order": [
+      "death_hospice",
+      "institutional_nonhome",
+      "icu_los_gt7d",
+      "home"
+    ],
+    "phase_A": [
+      [
+        0.0,
+        0.6655896327633363,
+        0.7968412301728935,
+        0.1993064439552452
+      ],
+      [
+        0.6655896327633363,
+        0.0,
+        0.552578792184414,
+        0.035478173608399895
+      ],
+      [
+        0.7968412301728935,
+        0.552578792184414,
+        0.0,
+        0.43334679837235446
+      ],
+      [
+        0.1993064439552452,
+        0.035478173608399895,
+        0.43334679837235446,
+        0.0
+      ]
+    ],
+    "phase_C": [
+      [
+        0.0,
+        0.39375981443965624,
+        0.38378874383883443,
+        0.9081477165566296
+      ],
+      [
+        0.39375981443965624,
+        0.0,
+        0.8575449270361328,
+        0.8036200781228113
+      ],
+      [
+        0.38378874383883443,
+        0.8575449270361328,
+        0.0,
+        0.8213304944796931
+      ],
+      [
+        0.9081477165566296,
+        0.8036200781228113,
+        0.8213304944796931,
+        0.0
+      ]
+    ]
+  },
+  "stage_1": {
+    "top_k": 12,
+    "minimum_stable_linear_terms": 4
+  },
+  "phase_A": {
+    "checkpoint_generation": 12,
+    "final_generation": 24,
+    "fitness_folds": 3,
+    "tournament_size": 5,
+    "elite_count": 6,
+    "crossover_probability": 0.7,
+    "mutation_probability": 0.1,
+    "per_tree_crossover_probability": 0.5,
+    "constant_range": [
+      -2.0,
+      2.0
+    ],
+    "min_feature_sd": 1e-06,
+    "cox_penalizer": 0.01,
+    "cox_l1_ratio": 0.0,
+    "branches": {
+      "stable_linear_effects": {
+        "trees_per_individual": 3,
+        "population": 24,
+        "max_tree_height": 2,
+        "tree_size_penalty": 0.006,
+        "duplicate_terminal_penalty": 0.002
+      },
+      "gp_only": {
+        "trees_per_individual": 5,
+        "population": 32,
+        "max_tree_height": 3,
+        "tree_size_penalty": 0.003,
+        "duplicate_terminal_penalty": 0.001
+      }
+    }
+  },
+  "phase_B": {
+    "schoenfeld_p_threshold": 0.2,
+    "likelihood_tie_tolerance": 0.0001,
+    "max_bases_per_feature": 1,
+    "time_basis_names": [
+      "zlog",
+      "zlog2",
+      "zlog3",
+      "early3",
+      "early7",
+      "late7",
+      "hinge_after3",
+      "hinge_after7",
+      "exp_decay3",
+      "exp_decay7",
+      "inv_decay3",
+      "inv_decay7",
+      "t_scaled",
+      "t_scaled2",
+      "t_scaled3"
+    ],
+    "interval_cuts_days": [
+      3.0,
+      7.0,
+      14.0
+    ],
+    "upper_time_quantile": 0.95,
+    "minimum_time": 0.001,
+    "scale_epsilon": 1e-08,
+    "cox_penalizer": 0.05
+  },
+  "phase_C": {
+    "population": 64,
+    "generations": 20,
+    "elite_count": 3,
+    "hall_of_fame_size": 20,
+    "crossover_probability": 0.5,
+    "mutation_probability": 0.3,
+    "random_injection_rate": 0.1,
+    "complexity_penalty": 0.005,
+    "min_indicator_stays": 20,
+    "min_indicator_events": 4,
+    "min_and_stays": 10,
+    "min_and_events": 3,
+    "counts": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "count_tie_tolerance": 0.002,
+    "joint_count_selection": false,
+    "local_count_criteria": {
+      "single_task": {
+        "mean_gain_threshold": 0.0,
+        "improving_folds_min": 2
+      },
+      "early_transfer": {
+        "mean_gain_threshold": -0.001,
+        "improving_folds_min": 1
+      }
+    }
+  },
+  "boundary": {
+    "phase_a_weight_power": 0.6682466189345795,
+    "phase_a_minimum_raw_weight": 0.25934693559421856,
+    "phase_a_candidates_per_recipient": 16,
+    "phase_a_candidates_per_donor": 50,
+    "phase_c_weight_power": 0.725116922417639,
+    "phase_c_minimum_powered_weight": 0.20191805786248246,
+    "phase_c_candidates_per_recipient": 16,
+    "phase_c_candidates_per_donor": 120,
+    "donors_per_call": 4,
+    "recipient_pool_size": 4,
+    "max_migrants": 5,
+    "migration_grace_generations": 4,
+    "migrant_parent_slots": 2,
+    "placement_gain_min": 0.005,
+    "allow_cross_fold_fallback": false
+  },
+  "live_online": {
+    "phase_a_weight_power": 0.36589536832354475,
+    "phase_a_minimum_raw_weight": 0.43976750117569197,
+    "phase_a_candidates_per_recipient": 2,
+    "phase_a_candidates_per_donor": 80,
+    "phase_c_weight_power": 1.692811540448583,
+    "phase_c_minimum_powered_weight": 0.6503662538236615,
+    "phase_c_candidates_per_recipient": 24,
+    "phase_c_candidates_per_donor": 80,
+    "crossover_probability": 0.7739190194384503,
+    "crossover_attempts": 3
+  },
+  "phase_c_donor_score_coefficients": [
+    0.5,
+    0.25,
+    0.15,
+    0.1
+  ],
+  "end_only": {
+    "folds": 4,
+    "minimum_relation_weight": 0.5,
+    "phase_a_shortlist": 2,
+    "phase_c_shortlist": 1,
+    "phase_a_improving_folds_min": 2,
+    "phase_a_worst_fold_gain_min": -0.03,
+    "phase_c_requires_all_improving": true,
+    "global_transfer_cap": 4
+  }
+}
