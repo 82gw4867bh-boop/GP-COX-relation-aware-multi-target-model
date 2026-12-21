@@ -9,52 +9,52 @@
     "phase_A": [
       [
         0.0,
-        0.6655896327633363,
-        0.7968412301728935,
-        0.1993064439552452
+        0.7,
+        0.8,
+        0.2
       ],
       [
-        0.6655896327633363,
+        0.7,
         0.0,
-        0.552578792184414,
-        0.035478173608399895
+        0.6,
+        0.0
       ],
       [
-        0.7968412301728935,
-        0.552578792184414,
+        0.8,
+        0.6,
         0.0,
-        0.43334679837235446
+        0.4
       ],
       [
-        0.1993064439552452,
-        0.035478173608399895,
-        0.43334679837235446,
+        0.2,
+        0.0,
+        0.4,
         0.0
       ]
     ],
     "phase_C": [
       [
         0.0,
-        0.39375981443965624,
-        0.38378874383883443,
-        0.9081477165566296
+        0.4,
+        0.4,
+        0.9
       ],
       [
-        0.39375981443965624,
+        0.4,
         0.0,
-        0.8575449270361328,
-        0.8036200781228113
+        0.9,
+        0.8
       ],
       [
-        0.38378874383883443,
-        0.8575449270361328,
+        0.4,
+        0.9,
         0.0,
-        0.8213304944796931
+        0.8
       ],
       [
-        0.9081477165566296,
-        0.8036200781228113,
-        0.8213304944796931,
+        0.9,
+        0.8,
+        0.8,
         0.0
       ]
     ]
@@ -157,15 +157,16 @@
         "mean_gain_threshold": -0.001,
         "improving_folds_min": 1
       }
-    }
+    },
+    "generations_at_2G": 40
   },
   "boundary": {
     "phase_a_weight_power": 0.6682466189345795,
-    "phase_a_minimum_raw_weight": 0.25934693559421856,
+    "phase_a_minimum_raw_weight": 0.3,
     "phase_a_candidates_per_recipient": 16,
     "phase_a_candidates_per_donor": 50,
     "phase_c_weight_power": 0.725116922417639,
-    "phase_c_minimum_powered_weight": 0.20191805786248246,
+    "phase_c_minimum_powered_weight": 0.2,
     "phase_c_candidates_per_recipient": 16,
     "phase_c_candidates_per_donor": 120,
     "donors_per_call": 4,
@@ -174,15 +175,16 @@
     "migration_grace_generations": 4,
     "migrant_parent_slots": 2,
     "placement_gain_min": 0.005,
-    "allow_cross_fold_fallback": false
+    "allow_cross_fold_fallback": false,
+    "phase_c_seed_fraction": 0.2
   },
   "live_online": {
     "phase_a_weight_power": 0.36589536832354475,
-    "phase_a_minimum_raw_weight": 0.43976750117569197,
+    "phase_a_minimum_raw_weight": 0.5,
     "phase_a_candidates_per_recipient": 2,
     "phase_a_candidates_per_donor": 80,
     "phase_c_weight_power": 1.692811540448583,
-    "phase_c_minimum_powered_weight": 0.6503662538236615,
+    "phase_c_minimum_powered_weight": 0.6,
     "phase_c_candidates_per_recipient": 24,
     "phase_c_candidates_per_donor": 80,
     "crossover_probability": 0.7739190194384503,
